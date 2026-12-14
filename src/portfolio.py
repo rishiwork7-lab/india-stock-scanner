@@ -50,6 +50,7 @@ SPECS: List[Spec] = [
     Spec("C2", "Sector ETFs", "The 3 stock slots hold the 3 strongest sector ETFs instead", picks="sector_etf"),
     Spec("C3", "Calmer stocks", "Among stocks that pass, the calmest (lowest daily range) win, not the strongest", picks="calm"),
     Spec("C4", "Six stocks", "6 stocks at 8.3% each instead of 3 at 16.7%", slots=6),
+    Spec("C5", "Rotation stocks", "4 stocks from Leading/Improving sectors; holds cash in Bearish market", slots=4, picks="sector_stock"),
 ]
 BY_ID = {s.id: s for s in SPECS}
 P1 = BY_ID["P1"]
@@ -125,6 +126,48 @@ def targets(scan: Dict, keep: Optional[List[str]] = None, spec: Spec = P1) -> Li
                         "industry": e.get("tracks"), "ret_1y": e.get("ret_1y"),
                         "why": f"Sector rank {sec[code]['rank']}: average of 3- and 6-month return {sec[code]['momentum']:+.1f}%, above its 200-day average."})
         return out
+    if spec.picks == "sector_stock":
+        rot = scan.get("rotation") or {}
+        if (rot.get("regime") or {}).get("state") == "Bearish":
+            return out
+        stock_map = {r["code"]: r for r in scan.get("stocks", [])}
+        picks = []
+        for tp in rot.get("top_picks") or []:
+            r = stock_map.get(tp["code"])
+            if not r or r.get("stale") or not r.get("price"):
+                continue
+            sw = r.get("swing") or {}
+            sess = _results_in(r)
+            if (sw.get("signal") not in ("Buy", "Watch") or (r.get("traded_value_cr") or 0) < MIN_TV_CR
+                    or (sw.get("atr_pct") or 99) > MAX_ATR_PCT or (sess is not None and sess <= RESULTS_BLOCK)):
+                continue
+            picks.append((r, tp))
+        if not picks:
+            for c in candidates(scan, "momentum"):
+                picks.append((c, {"sector_label": c.get("industry"), "sector_quadrant": "Momentum"}))
+        top = {r["code"] for r, _ in picks[:max(KEEP_RANK, spec.slots * 2)]}
+        chosen = [(r, tp) for r, tp in picks if r["code"] in set(keep or []) and r["code"] in top][:spec.slots]
+        sec_counts: Dict[str, int] = {}
+        for r, tp in chosen:
+            sk = tp.get("sector_key") or r.get("industry") or r["code"]
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+        for r, tp in picks:
+            if len(chosen) >= spec.slots:
+                break
+            if any(x[0]["code"] == r["code"] for x in chosen):
+                continue
+            sk = tp.get("sector_key") or r.get("industry") or r["code"]
+            if sec_counts.get(sk, 0) >= 2:
+                continue
+            chosen.append((r, tp))
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+        for r, tp in chosen:
+            sw = r.get("swing") or {}
+            out.append({"code": r["code"], "name": r["name"], "kind": "stock", "role": "Stock", "weight": spec.slot_weight, "price": r["price"],
+                        "why": f"Sector rotation ({tp.get('sector_label', r.get('industry'))}, {tp.get('sector_quadrant', 'Leading')}): swing {sw.get('signal')} ({sw.get('setup_text') or sw.get('setup')}).",
+                        "industry": r.get("industry"), "momentum": momentum_12_1(r), "ret_1y": r.get("ret_1y"),
+                        "stop": sw.get("stop"), "atr_pct": sw.get("atr_pct"), "next_results": (r.get("events") or {}).get("next_results")})
+        return out
     cands = candidates(scan, spec.picks)
     top = {c["code"] for c in cands[:max(KEEP_RANK, spec.slots * 2)]}
     chosen = [c for c in cands if c["code"] in set(keep or []) and c["code"] in top][:spec.slots]
@@ -153,7 +196,12 @@ def plan(scan: Dict, capital: float = CAPITAL, spec: Spec = P1) -> Dict:
         spent += amt
         rows.append({**t, "weight_pct": round(t["weight"] * 100, 1), "amount": round(capital * t["weight"], 2), "qty": qty, "cost": amt})
     filled = sum(t["weight"] for t in rows)
-    n = len(candidates(scan, spec.picks)) if spec.picks != "sector_etf" else sum(1 for s in scan.get("sectors", []) if s.get("above_ma200"))
+    if spec.picks == "sector_etf":
+        n = sum(1 for s in scan.get("sectors", []) if s.get("above_ma200"))
+    elif spec.picks == "sector_stock":
+        n = len((scan.get("rotation") or {}).get("top_picks") or [])
+    else:
+        n = len(candidates(scan, spec.picks))
     return {"date": scan.get("date"), "capital": capital, "spec": asdict(spec), "holdings": rows, "invested": round(spent, 2),
             "cash": round(capital - spent, 2), "unfilled_pct": round((1 - filled) * 100, 1), "candidates": n}
 
@@ -343,6 +391,48 @@ def why_dropped(scan: Dict, code: str, spec: Spec = P1) -> str:
         return f"Too jumpy: moves {sw.get('atr_pct')}% a day (limit {MAX_ATR_PCT:.0f}%)"
     if sess is not None and sess <= RESULTS_BLOCK:
         return f"Results due in {sess} session{'s' if sess != 1 else ''}"
+    if spec.picks == "sector_stock":
+        rot = scan.get("rotation") or {}
+        if (rot.get("regime") or {}).get("state") == "Bearish":
+            return out
+        stock_map = {r["code"]: r for r in scan.get("stocks", [])}
+        picks = []
+        for tp in rot.get("top_picks") or []:
+            r = stock_map.get(tp["code"])
+            if not r or r.get("stale") or not r.get("price"):
+                continue
+            sw = r.get("swing") or {}
+            sess = _results_in(r)
+            if (sw.get("signal") not in ("Buy", "Watch") or (r.get("traded_value_cr") or 0) < MIN_TV_CR
+                    or (sw.get("atr_pct") or 99) > MAX_ATR_PCT or (sess is not None and sess <= RESULTS_BLOCK)):
+                continue
+            picks.append((r, tp))
+        if not picks:
+            for c in candidates(scan, "momentum"):
+                picks.append((c, {"sector_label": c.get("industry"), "sector_quadrant": "Momentum"}))
+        top = {r["code"] for r, _ in picks[:max(KEEP_RANK, spec.slots * 2)]}
+        chosen = [(r, tp) for r, tp in picks if r["code"] in set(keep or []) and r["code"] in top][:spec.slots]
+        sec_counts: Dict[str, int] = {}
+        for r, tp in chosen:
+            sk = tp.get("sector_key") or r.get("industry") or r["code"]
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+        for r, tp in picks:
+            if len(chosen) >= spec.slots:
+                break
+            if any(x[0]["code"] == r["code"] for x in chosen):
+                continue
+            sk = tp.get("sector_key") or r.get("industry") or r["code"]
+            if sec_counts.get(sk, 0) >= 2:
+                continue
+            chosen.append((r, tp))
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+        for r, tp in chosen:
+            sw = r.get("swing") or {}
+            out.append({"code": r["code"], "name": r["name"], "kind": "stock", "role": "Stock", "weight": spec.slot_weight, "price": r["price"],
+                        "why": f"Sector rotation ({tp.get('sector_label', r.get('industry'))}, {tp.get('sector_quadrant', 'Leading')}): swing {sw.get('signal')} ({sw.get('setup_text') or sw.get('setup')}).",
+                        "industry": r.get("industry"), "momentum": momentum_12_1(r), "ret_1y": r.get("ret_1y"),
+                        "stop": sw.get("stop"), "atr_pct": sw.get("atr_pct"), "next_results": (r.get("events") or {}).get("next_results")})
+        return out
     cands = candidates(scan, spec.picks)
     same = [c for c in cands if c.get("industry") == r.get("industry")]
     if same and same[0]["code"] != code:

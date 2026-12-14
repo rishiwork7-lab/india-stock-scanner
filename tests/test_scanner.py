@@ -186,9 +186,37 @@ def test_build_site_writes_static_files(tmp_path, monkeypatch):
     assert json.loads((data / "market.json").read_text())["mood"]
     pf = json.loads((data / "portfolio.json").read_text())
     assert pf["plan"]["holdings"][0]["code"] == "NIFTYBEES" and pf["record"]["start"] == "2026-11-13" and pf["champion"] == "P1"
-    assert set(pf["plans"]) == {"P1", "C1", "C2", "C3", "C4"} and all(v["state"]["history"] for v in pf["plans"].values())
+    assert set(pf["plans"]) == {"P1", "C1", "C2", "C3", "C4", "C5"} and all(v["state"]["history"] for v in pf["plans"].values())
+    rot = json.loads((data / "rotation.json").read_text())
+    assert rot["regime"]["state"] in ("Bullish", "Sideways", "Bearish") and len(rot["sectors"]) >= 1
+    assert set(rot["flows"]) == {"inflows", "outflows"} and all("trail" in s for s in rot["sectors"])
     diary = list(Path(app.config.db_path).parent.glob("records/signals/2026-11-13.csv.gz"))
     assert diary and json.loads((data / "scorecard.json").read_text())["days_recorded"] == 1
     assert meta["stocks"] == 1 and json.loads((data / "meta.json").read_text())["data_date"] == "2026-11-13"
     candle = json.loads((data / "candles" / "UPCO.json").read_text())
     assert len(candle["time"]) == 260 == len(candle["close"]) and candle["ma200"][-1] is not None
+
+
+def test_build_rotation_quadrants_regimes_and_constituents():
+    from src.rotation import build_rotation
+    p = {INDEX: bars(seed=9, drift=0.0004)}
+    for i, e in enumerate(ETFS):
+        # Mix accelerating, lagging, and defensive series
+        p[e.symbol] = bars(seed=20 + i, drift=-0.002 + 0.0005 * i)
+    p["S1"] = bars(seed=50, drift=0.003)
+    p["S2"] = bars(seed=51, drift=-0.001)
+    members = [{"symbol": "S1", "name": "S1", "industry": "Pharma"}, {"symbol": "S2", "name": "S2", "industry": "Pharma"}]
+    scan = run_scan(members, p, TODAY, CAL)
+    indices = {"niftypharma": {"label": "Nifty Pharma", "group": "Sector", "codes": ["S1", "S2"], "total": 2}}
+    rot = build_rotation(scan, p, indices)
+    assert rot["regime"]["state"] in ("Bullish", "Sideways", "Bearish")
+    ph = next(s for s in rot["sectors"] if s["key"] == "niftypharma")
+    assert ph["quadrant"] in ("Leading", "Improving", "Weakening", "Lagging")
+    assert ph["breadth"]["stock_count"] == 2 and len(ph["candidates"]) == 2 and ph["candidates"][0]["code"] == "S1"
+    assert len(ph["trail"]) >= 2 and len(rot["benchmarks"]) >= 1
+
+    # Bearish Nifty 50 tape -> regime turns Bearish
+    p_bear = dict(p)
+    p_bear[INDEX] = bars(seed=99, drift=-0.004)
+    rot_bear = build_rotation(scan, p_bear, indices)
+    assert rot_bear["regime"]["state"] == "Bearish"

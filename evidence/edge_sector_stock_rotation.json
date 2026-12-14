@@ -1,0 +1,70 @@
+{
+ "test": "E5 sector + stock rotation (top 4 liquid uptrending stocks from top rotating sectors, monthly)",
+ "cost_per_side_pct": 0.25,
+ "rules": {
+  "A_always_invested": {
+   "months": 49,
+   "from": "2022-09-30",
+   "to": "2026-10-30",
+   "cagr_pct": 44.81,
+   "nifty_cagr_pct": 7.6,
+   "universe_cagr_pct": 25.87,
+   "max_dd_pct": -11.0,
+   "nifty_max_dd_pct": -14.8,
+   "avg_monthly_return_pct": 3.36,
+   "median_monthly_return_pct": 2.67,
+   "months_above_5pct": 17,
+   "months_beating_nifty_pct": 69.4,
+   "excess_vs_nifty_monthly_pct": 2.68,
+   "t_vs_nifty": 3.23,
+   "excess_vs_universe_monthly_pct": 1.3,
+   "t_vs_universe": 1.55,
+   "cash_months": 0,
+   "first_half": {
+    "cagr_pct": 69.94,
+    "nifty_cagr_pct": 22.88
+   },
+   "second_half": {
+    "cagr_pct": 24.2,
+    "nifty_cagr_pct": -5.28
+   },
+   "verdict": "FAIL",
+   "latest_picks": [
+    "LAURUSLABS",
+    "DIVISLAB",
+    "SAIL",
+    "APLAPOLLO"
+   ]
+  },
+  "B_cash_when_nifty_below_200dma": {
+   "months": 49,
+   "from": "2022-09-30",
+   "to": "2026-10-30",
+   "cagr_pct": 35.25,
+   "nifty_cagr_pct": 7.6,
+   "universe_cagr_pct": 25.87,
+   "max_dd_pct": -11.8,
+   "nifty_max_dd_pct": -14.8,
+   "avg_monthly_return_pct": 2.73,
+   "median_monthly_return_pct": 0.5,
+   "months_above_5pct": 12,
+   "months_beating_nifty_pct": 57.1,
+   "excess_vs_nifty_monthly_pct": 2.05,
+   "t_vs_nifty": 2.39,
+   "excess_vs_universe_monthly_pct": 0.67,
+   "t_vs_universe": 0.73,
+   "cash_months": 14,
+   "first_half": {
+    "cagr_pct": 63.03,
+    "nifty_cagr_pct": 22.88
+   },
+   "second_half": {
+    "cagr_pct": 13.05,
+    "nifty_cagr_pct": -5.28
+   },
+   "verdict": "FAIL",
+   "latest_picks": []
+  }
+ },
+ "note": "Uses current Nifty 500 constituents (survivorship-biased; compare against average Nifty 500 stock as well as Nifty 50)."
+}

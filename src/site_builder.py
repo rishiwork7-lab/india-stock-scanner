@@ -27,6 +27,7 @@ import pandas as pd
 
 from .delivery import analyze_delivery
 from . import journal, portfolio as pf
+from .rotation import build_rotation
 from .scorecard import scorecard
 from .events import EventService
 from .india.market import now_ist
@@ -228,6 +229,11 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
                     cfg.bias_threshold, progress=lambda i, n, s: log(f"scanned {i}/{n} {s}") if i % 10 == 0 else None)
     scanned = {r["code"] for r in scan["stocks"]}
     scan["indices"] = {k: {**v, "codes": [c for c in v["codes"] if c in scanned]} for k, v in uni["indices"].items()}
+    rotation = build_rotation(scan, prices, scan["indices"])
+    scan["rotation"] = {"regime": rotation["regime"], "top_picks": rotation["top_picks"],
+                        "sectors": [{k: s[k] for k in ("key", "label", "code", "quadrant", "flow_state", "flow_score", "rank", "rotation_score", "above_ma200")}
+                                    for s in rotation["sectors"]]}
+    _dump(data_dir / "rotation.json", rotation)
     if scan["missing"]:
         problems.append(f"no price data for: {', '.join(scan['missing'])}")
     if not any(s.startswith("NSE") for r in scan["stocks"] for s in (r.get("events") or {}).get("sources", [])):

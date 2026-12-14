@@ -89,6 +89,14 @@ def test_each_challenger_changes_one_thing():
     assert list(w("C3"))[2:] == ["III", "CCC", "BBB"]          # calmest first; BBB ties DDD on range, wins on strength, takes the bank slot
     c4 = w("C4")
     assert sum(1 for k in c4 if k not in ("NIFTYBEES", "GOLDBEES")) == 4 and abs(c4["AAA"] - 0.0833) < 1e-3   # only 4 pass; 2 slots in cash
+    s["rotation"] = {"regime": {"state": "Bullish"}, "top_picks": [
+        {"code": "CCC", "sector_key": "niftyit", "sector_label": "Nifty IT", "sector_quadrant": "Improving"},
+        {"code": "AAA", "sector_key": "niftybank", "sector_label": "Nifty Bank", "sector_quadrant": "Leading"},
+    ]}
+    c5 = w("C5")
+    assert c5["NIFTYBEES"] == 0.4 and c5["GOLDBEES"] == 0.1 and c5["CCC"] == 0.125 and c5["AAA"] == 0.125
+    s["rotation"]["regime"]["state"] = "Bearish"
+    assert set(w("C5")) == {"NIFTYBEES", "GOLDBEES"}  # holds cash in Bearish regime
 
 
 def record(values, start="2025-01-01", step_days=30):
