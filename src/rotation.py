@@ -170,8 +170,9 @@ def _sector_breadth(codes: List[str], stock_map: Dict[str, Dict], prices: Dict[s
     }
 
 
-def _rank_sector_stocks(codes: List[str], stock_map: Dict[str, Dict], regime_state: str, limit: int = 4) -> List[Dict]:
-    """Pick top candidate stocks inside a sector, adapting to Bullish, Sideways, or Bearish market regimes."""
+def _rank_sector_stocks(codes: List[str], stock_map: Dict[str, Dict], regime_state: str,
+                       stock_rot: Optional[Dict[str, Dict]] = None, limit: int = 4) -> List[Dict]:
+    """Pick top candidate stocks inside a sector, aligning with the stock's own rotation phase (Leading/Improving first)."""
     rows = []
     for c in codes:
         r = stock_map.get(c)
@@ -185,27 +186,39 @@ def _rank_sector_stocks(codes: List[str], stock_map: Dict[str, Dict], regime_sta
         results_blocked = sess is not None and sess <= RESULTS_BLOCK_SESSIONS
         liquid = tv >= MIN_STOCK_TV_CR
 
-        # Priority tier: liquid + no imminent results + Buy > Watch > Avoid
-        sig_tier = 2 if sig == "Buy" else (1 if sig == "Watch" else 0)
-        if regime_state == "Bearish":
-            # In bearish markets, relative strength & resilience matter most
-            rs_score = (sw.get("rs_3m") or 0.0) * 1.5 + (r.get("ret_1m") or 0.0) * 0.6 + (sw.get("score") or 0.0) * 0.4
-        elif regime_state == "Sideways":
-            rs_score = (sw.get("rs_3m") or 0.0) * 1.2 + (r.get("ret_1w") or 0.0) * 1.0 + (r.get("ret_1m") or 0.0) * 0.5 + (sw.get("score") or 0.0) * 0.5
+        sr = (stock_rot or {}).get(c) or {}
+        quad = sr.get("quadrant")
+        if quad in ("Leading", "Improving"):
+            rot_tier = 2
+        elif quad == "Weakening" or not sr:
+            rot_tier = 1
         else:
-            rs_score = (sw.get("score") or 0.0) * 0.8 + (sw.get("rs_3m") or 0.0) * 1.0 + (r.get("ret_1m") or 0.0) * 0.4
+            rot_tier = 0
 
-        rows.append((1 if (liquid and not results_blocked) else 0, sig_tier, rs_score, r, results_blocked, liquid))
+        sig_ok = 1 if sig in ("Buy", "Watch") else 0
+        buy_bonus = 12.0 if sig == "Buy" else 0.0
+        rot_pts = (sr.get("flow_score") or 0.0) * 1.5 + (sr.get("rotation_score") or 0.0) * 1.0
+        if regime_state == "Bearish":
+            rs_score = rot_pts + buy_bonus * 0.5 + (sw.get("rs_3m") or 0.0) * 1.2 + (r.get("ret_1m") or 0.0) * 0.5 + (sw.get("score") or 0.0) * 0.3
+        elif regime_state == "Sideways":
+            rs_score = rot_pts + buy_bonus + (sw.get("rs_3m") or 0.0) * 1.0 + (r.get("ret_1w") or 0.0) * 0.8 + (sw.get("score") or 0.0) * 0.4
+        else:
+            rs_score = rot_pts + buy_bonus + (sw.get("score") or 0.0) * 0.5 + (sw.get("rs_3m") or 0.0) * 0.8 + (r.get("ret_1m") or 0.0) * 0.3
 
-    rows.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        rows.append((1 if (liquid and not results_blocked) else 0, rot_tier, sig_ok, rs_score, r, sr, results_blocked, liquid))
+
+    rows.sort(key=lambda x: (x[0], x[1], x[2], x[3]), reverse=True)
     out = []
-    for _, _, _, r, results_blocked, liquid in rows[:limit]:
+    for _, _, _, _, r, sr, results_blocked, liquid in rows[:limit]:
         sw = r.get("swing") or {}
         sh = r.get("short") or {}
         out.append({
             "code": r["code"],
             "name": r["name"],
             "industry": r.get("industry"),
+            "stock_quadrant": sr.get("quadrant"),
+            "stock_flow_score": sr.get("flow_score"),
+            "stock_rank": sr.get("rank"),
             "price": r["price"],
             "change_pct": r.get("change_pct"),
             "ret_1w": r.get("ret_1w"),
@@ -518,9 +531,9 @@ def build_rotation(scan: Dict, prices: Dict[str, pd.DataFrame], indices: Optiona
 
     _assign_ranks(sectors)
 
-    # Attach top 4 stock candidates per sector
+    # Attach top 4 stock candidates per sector (aligned with each stock's rotation phase)
     for s in sectors:
-        s["candidates"] = _rank_sector_stocks(s["codes"], stock_map, regime["state"], limit=4)
+        s["candidates"] = _rank_sector_stocks(s["codes"], stock_map, regime["state"], s.get("stock_rot"), limit=4)
 
     # 3. Safe-haven / Size benchmarks (Gold, Silver, Midcap, Smallcap)
     benchmarks: List[Dict] = []

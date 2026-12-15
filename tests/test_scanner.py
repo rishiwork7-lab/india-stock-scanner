@@ -218,6 +218,21 @@ def test_build_rotation_quadrants_regimes_and_constituents():
     assert ph["stock_rot"]["S1"]["quadrant"] in ("Leading", "Improving", "Weakening", "Lagging")
     assert ph["stock_rot"]["S1"]["rank"] == 1 and len(ph["stock_rot"]["S1"]["trail"]) >= 2
 
+    # Leading/Improving stocks inside a sector must outrank Lagging stocks in candidate selection
+    from src.rotation import _rank_sector_stocks
+    sm = {
+        "LAG_BUY": {"code": "LAG_BUY", "name": "Lag Buy", "industry": "X", "price": 100.0, "ret_1w": 0.0, "ret_1m": 1.0,
+                    "traded_value_cr": 50.0, "swing": {"signal": "Buy", "score": 90, "rs_3m": 5.0}, "short": {"score": 70}},
+        "LEAD_WATCH": {"code": "LEAD_WATCH", "name": "Lead Watch", "industry": "X", "price": 100.0, "ret_1w": 4.0, "ret_1m": 10.0,
+                       "traded_value_cr": 50.0, "swing": {"signal": "Watch", "score": 78, "rs_3m": 20.0}, "short": {"score": 75}},
+    }
+    srot = {
+        "LAG_BUY": {"quadrant": "Lagging", "flow_score": -1.0, "rotation_score": -1.5, "rank": 2},
+        "LEAD_WATCH": {"quadrant": "Leading", "flow_score": 5.0, "rotation_score": 8.0, "rank": 1},
+    }
+    ranked_cands = _rank_sector_stocks(["LAG_BUY", "LEAD_WATCH"], sm, "Bullish", srot, limit=4)
+    assert ranked_cands[0]["code"] == "LEAD_WATCH" and ranked_cands[0]["stock_quadrant"] == "Leading"
+
     # Bearish Nifty 50 tape -> regime turns Bearish
     p_bear = dict(p)
     p_bear[INDEX] = bars(seed=99, drift=-0.004)

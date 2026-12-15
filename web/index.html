@@ -700,9 +700,10 @@ function renderRotation() {
     <div class="panel">
       <h2>Top Stock Candidates Across Rotating Sectors (${esc(rg.state)} regime)</h2>
       <div class="small mute" style="margin-bottom:8px">Top liquid stocks inside Leading &amp; Improving sectors (click any stock to inspect its sector and chart).</div>
-      ${topPicks.length ? `<div class="scroll"><table class="clickrow"><thead><tr><th>Stock</th><th>Sector</th><th class="r">Price</th><th class="r">1W</th><th class="r">1M</th><th class="r">vs Nifty 3M</th><th class="r">Swing</th><th>Setup</th><th class="r">Entry / Stop</th><th class="r">Target 1 (2R)</th></tr></thead><tbody>
+      ${topPicks.length ? `<div class="scroll"><table class="clickrow"><thead><tr><th>Stock</th><th>Stock Phase</th><th>Sector</th><th class="r">Price</th><th class="r">1W</th><th class="r">1M</th><th class="r">vs Nifty 3M</th><th class="r">Swing</th><th>Setup</th><th class="r">Entry / Stop</th><th class="r">Target 1 (2R)</th></tr></thead><tbody>
         ${topPicks.map(p => `<tr data-rcode="${esc(p.code)}" data-rsec="${esc(p.sector_key)}" class="${RSTOCK === p.code ? "sel" : ""}">
           <td><span class="tk">${esc(p.code)}</span><span class="nm">${esc(p.name)}</span></td>
+          <td>${p.stock_quadrant ? `<span class="qpill ${esc(p.stock_quadrant)}">${esc(p.stock_quadrant)}</span>` : "–"}</td>
           <td><b>${esc(p.sector_label)}</b> <span class="qpill ${esc(p.sector_quadrant)}">${esc(p.sector_quadrant)}</span></td>
           <td class="r">${inr(p.price)}</td><td class="r">${pct(p.ret_1w)}</td><td class="r">${pct(p.ret_1m)}</td>
           <td class="r">${p.rs_3m == null ? "–" : `<span class="${cls(p.rs_3m)}">${p.rs_3m > 0 ? "+" : ""}${n(p.rs_3m, 1)}</span>`}</td>
@@ -905,7 +906,7 @@ function renderRotDetail() {
     <h4>Top ${cands.length} trade candidates in ${esc(s.label)}</h4>
     ${cands.length ? `<div class="cards" style="margin-bottom:14px">${cands.map(c => `<div class="card ${RSTOCK === c.code ? "sel" : ""}" data-rstock="${esc(c.code)}">
       <div class="top"><div><h3 style="margin:0">${esc(c.code)}</h3><div class="code">${esc(c.name)}</div></div>
-        <span class="pill ${sigCls(c.signal)}">${esc(c.signal)} · ${c.swing_score ?? "–"}</span></div>
+        <div class="row" style="gap:4px">${c.stock_quadrant ? `<span class="qpill ${esc(c.stock_quadrant)}">${esc(c.stock_quadrant)}</span>` : ""}<span class="pill ${sigCls(c.signal)}">${esc(c.signal)} · ${c.swing_score ?? "–"}</span></div></div>
       <div><b>${inr(c.price)}</b> ${pct(c.change_pct, 2)} <span class="small mute">· 1W ${pct(c.ret_1w)} · 1M ${pct(c.ret_1m)} · RS 3M ${c.rs_3m == null ? "–" : n(c.rs_3m, 1)}</span></div>
       <div class="lv"><div><span>Entry</span><b>${inr(c.entry)}</b></div><div><span>Stop</span><b class="down">${inr(c.stop)}</b></div><div><span>Target 1 (2R)</span><b class="up">${inr(c.target1)}</b></div></div>
       <div class="small mute">${esc((c.setup || "no setup").replace(/_/g, " "))} · Risk ${n(c.risk_pct)}% · ₹${n(c.traded_value_cr, 0)} Cr/day${c.results_blocked ? ' · <span class="warn">results soon</span>' : ""}</div>
