@@ -644,6 +644,51 @@ function renderRotation() {
 
   const topPicks = ROT.top_picks || [];
   const secOptions = allSectors.slice().sort((a, b) => a.rank - b.rank).map(s => `<option value="${esc(s.key)}"${s.key === RSEL ? " selected" : ""}>#${s.rank} ${esc(s.label)} (${esc(s.quadrant)})</option>`).join("");
+
+  // Best 2-3 diversified sectors & top 2-3 stocks in each for a 1-3 month horizon
+  const famOf = k => (k === "niftyhealthcare" || k === "niftypharma") ? "pharma" : (k === "niftyprivatebank" || k === "niftybank") ? "bank" : k;
+  const recPool = [...allSectors].sort((a, b) => {
+    const qa = a.quadrant === "Leading" ? 2 : a.quadrant === "Improving" ? 1 : 0;
+    const qb = b.quadrant === "Leading" ? 2 : b.quadrant === "Improving" ? 1 : 0;
+    if (qb !== qa) return qb - qa;
+    return a.rank - b.rank;
+  });
+  const recSectors = [], seenFam = new Set();
+  for (const s of recPool) {
+    const f = famOf(s.key);
+    if (seenFam.has(f)) continue;
+    if (!(s.candidates || []).length) continue;
+    seenFam.add(f);
+    recSectors.push(s);
+    if (recSectors.length >= 3) break;
+  }
+  const safeHavens = (ROT.benchmarks || []).filter(b => b.kind === "Defensive" && b.quadrant === "Leading");
+  const recCards = recSectors.map((s, idx) => {
+    const picks = (s.candidates || []).slice(0, 3);
+    return `<div class="panel" style="margin:0;border-top:4px solid ${QCOLOR[s.quadrant] || "var(--indigo)"}">
+      <div class="top" style="margin-bottom:6px">
+        <div><span class="small mute">#${idx + 1} Pick · Sector Rank #${s.rank}</span>
+          <h3 style="margin:2px 0 0;font-size:17px;color:var(--indigo)">${esc(s.label)} <span class="small mute" style="font-weight:400">${esc(s.code)}</span></h3></div>
+        <span class="qpill ${esc(s.quadrant)}">${esc(s.quadrant)}</span>
+      </div>
+      <div class="small" style="margin-bottom:8px">
+        1M ${pct(s.ret_1m)} · 3M ${pct(s.ret_3m)} · Flow <b class="${s.flow_score >= 0 ? "flowin" : "flowout"}">${s.flow_score > 0 ? "+" : ""}${n(s.flow_score, 1)}</b> ·
+        ${(s.breadth || {}).above_ma50_pct != null ? `${n(s.breadth.above_ma50_pct, 0)}% &gt; MA50` : ""}
+      </div>
+      <table style="font-size:13.5px"><thead><tr><th>Top stocks</th><th>Phase / Swing</th><th class="r">1M</th><th class="r">Entry / Stop</th></tr></thead><tbody>
+        ${picks.map(c => `<tr data-rcode="${esc(c.code)}" data-rsec="${esc(s.key)}" style="cursor:pointer">
+          <td><b class="tk" style="font-size:14.5px">${esc(c.code)}</b><div class="small mute">${esc((c.setup || "watch").replace(/_/g, " "))}</div></td>
+          <td>${c.stock_quadrant ? `<span class="qpill ${esc(c.stock_quadrant)}">${esc(c.stock_quadrant)}</span> ` : ""}<span class="pill ${sigCls(c.signal)}">${esc(c.signal)} ${c.swing_score ?? ""}</span></td>
+          <td class="r">${pct(c.ret_1m)}</td>
+          <td class="r nw">${inr(c.entry)}<div class="small down">Stop ${inr(c.stop)}</div></td>
+        </tr>`).join("")}
+      </tbody></table>
+      <div style="margin-top:8px;text-align:right">
+        <button class="btn ghost" type="button" data-rkey="${esc(s.key)}" style="padding:4px 10px;font-size:12.5px">Open full ${esc(s.label)} breakdown →</button>
+      </div>
+    </div>`;
+  }).join("");
+
   el.innerHTML = `
     <div class="banner" style="background:${rbg};color:${rfg}">
       Market regime on ${esc(ROT.date)}: <b>${esc(rg.state || "Mixed")}</b>
@@ -651,10 +696,23 @@ function renderRotation() {
       ${rg.breadth_ma50_pct != null ? ` · ${n(rg.breadth_ma50_pct, 0)}% of stocks &gt; MA50 (${n(rg.breadth_ma200_pct, 0)}% &gt; MA200)` : ""}
       <div style="font-weight:400;font-size:14px;margin-top:4px">${esc(rg.guidance || "")}</div>
     </div>
+    <div class="panel" style="border-left:4px solid var(--marigold)">
+      <div class="top" style="margin-bottom:10px">
+        <div>
+          <h2 style="margin:0">Top Sectors &amp; Stocks to Focus On (1–3 Month Horizon)</h2>
+          <div class="small mute">${rg.state === "Bearish"
+            ? `Bearish regime warning: keep a cash cushion${safeHavens.length ? ` or watch ${safeHavens.map(b => b.code).join(", ")}` : ""}; only the top relative-strength sectors &amp; stocks are shown below.`
+            : `Best 3 distinct sectors by relative trend &amp; inflow momentum, with the top 3 Leading/Improving stocks inside each. Click any stock for its chart &amp; entry/stop levels.`}</div>
+        </div>
+        <span class="chip ${rg.state === "Bearish" ? "bad" : rg.state === "Bullish" ? "ok" : "warn"}">${esc(rg.state || "Mixed")} posture</span>
+      </div>
+      <div class="grid4" style="grid-template-columns:repeat(auto-fit,minmax(310px,1fr))">${recCards}</div>
+      <div class="small mute" style="margin-top:10px">Note: For research only, not investment advice. Watch stocks marked <code>Watch (extended)</code> are leading strongly but far above their 50-day average—prefer pullbacks or <code>Buy</code> setups with defined stops.</div>
+    </div>
     <div class="panel" style="padding:12px 16px">
       <div class="row" style="justify-content:space-between;gap:12px">
         <div class="row" style="gap:10px">
-          <label class="small"><b>Inspect a specific sector &amp; its stocks:</b>
+          <label class="small"><b>Inspect any specific sector &amp; its stocks:</b>
             <select id="rjumpsel" style="margin-left:6px;font-weight:600">${secOptions}</select></label>
           <button class="btn ghost" id="rjumpbtn" type="button" style="padding:6px 12px;font-size:13.5px">View sector stocks ↓</button>
         </div>
