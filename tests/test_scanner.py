@@ -214,6 +214,9 @@ def test_build_rotation_quadrants_regimes_and_constituents():
     assert ph["quadrant"] in ("Leading", "Improving", "Weakening", "Lagging")
     assert ph["breadth"]["stock_count"] == 2 and len(ph["candidates"]) == 2 and ph["candidates"][0]["code"] == "S1"
     assert len(ph["trail"]) >= 2 and len(rot["benchmarks"]) >= 1
+    assert set(ph["stock_rot"]) == {"S1", "S2"}
+    assert ph["stock_rot"]["S1"]["quadrant"] in ("Leading", "Improving", "Weakening", "Lagging")
+    assert ph["stock_rot"]["S1"]["rank"] == 1 and len(ph["stock_rot"]["S1"]["trail"]) >= 2
 
     # Bearish Nifty 50 tape -> regime turns Bearish
     p_bear = dict(p)

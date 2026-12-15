@@ -285,6 +285,59 @@ def _detect_regime(nifty_df: Optional[pd.DataFrame], stocks: List[Dict], prices:
     }
 
 
+def _sector_stock_rotations(codes: List[str], sector_df: Optional[pd.DataFrame], prices: Dict[str, pd.DataFrame],
+                            stock_map: Dict[str, Dict]) -> Dict[str, Dict]:
+    """Compute RRG quadrant, RS-Ratio, RS-Momentum, flow score, and 20d trail for each stock relative to its sector."""
+    if sector_df is None or sector_df.empty:
+        return {}
+    out: Dict[str, Dict] = {}
+    ranked = []
+    for code in codes:
+        if code not in stock_map:
+            continue
+        rrg = _compute_rrg_series(prices.get(code), sector_df)
+        if rrg is None or len(rrg) < 25:
+            continue
+        c = rrg["close"]
+        b = rrg["nifty"]  # sector close in this relative computation
+        rs_r = float(rrg["rs_ratio"].iloc[-1])
+        rs_m = float(rrg["rs_mom"].iloc[-1])
+        n_pts = len(rrg)
+        offsets = sorted({max(0, n_pts - 1 - off) for off in (20, 15, 10, 5, 0)})
+        trail = [{"date": rrg.index[i].strftime("%Y-%m-%d"),
+                  "rs_ratio": round(float(rrg["rs_ratio"].iloc[i]), 2),
+                  "rs_momentum": round(float(rrg["rs_mom"].iloc[i]), 2)} for i in offsets]
+        ex_1w = _excess(c, b, 5)
+        ex_1m = _excess(c, b, 21)
+        tv = rrg["tv"]
+        tv60 = float(tv.tail(60).mean()) if len(tv) >= 20 else 0.0
+        tv20 = float(tv.tail(20).mean()) if len(tv) >= 20 else 0.0
+        tv_surge = round(tv20 / tv60, 2) if tv60 > 0 else None
+        rot_score = (rs_r - 100.0) + 2.0 * (rs_m - 100.0)
+        flow_score = ((rs_m - 100.0) * 2.5) + ((ex_1w or 0.0) * 0.5) + ((ex_1m or 0.0) * 0.2)
+        if tv_surge is not None and tv_surge > 1.0:
+            flow_score += min((tv_surge - 1.0) * 2.0, 1.5)
+        item = {
+            "code": code,
+            "quadrant": _quadrant(rs_r, rs_m),
+            "rs_ratio": round(rs_r, 2),
+            "rs_momentum": round(rs_m, 2),
+            "rotation_score": round(rot_score, 2),
+            "flow_score": round(flow_score, 2),
+            "excess_1w": ex_1w,
+            "excess_1m": ex_1m,
+            "tv_surge": tv_surge,
+            "trail": trail,
+        }
+        ranked.append(item)
+    ranked.sort(key=lambda x: x["rotation_score"], reverse=True)
+    for i, item in enumerate(ranked, 1):
+        code = item.pop("code")
+        item["rank"] = i
+        out[code] = item
+    return out
+
+
 def _build_entry(key: str, label: str, code: str, kind: str, index_key: Optional[str],
                  df: Optional[pd.DataFrame], nifty_df: Optional[pd.DataFrame],
                  codes: List[str], stock_map: Dict[str, Dict], prices: Dict[str, pd.DataFrame],
@@ -346,6 +399,8 @@ def _build_entry(key: str, label: str, code: str, kind: str, index_key: Optional
     else:
         flow_state = "Neutral"
 
+    stock_rot = _sector_stock_rotations(codes, df, prices, stock_map) if codes else {}
+
     return {
         "key": key,
         "label": label,
@@ -380,6 +435,7 @@ def _build_entry(key: str, label: str, code: str, kind: str, index_key: Optional
         "trail": trail,
         "breadth": breadth,
         "codes": codes,
+        "stock_rot": stock_rot,
     }
 
 

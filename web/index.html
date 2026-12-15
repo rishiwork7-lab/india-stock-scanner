@@ -253,7 +253,8 @@ const sigCls = s => s === "Buy" || s === "Strong Buy" ? "buy" : s === "Avoid" ||
 
 let META = {}, SCAN = null, ROT = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
 let STYLE = store.get("dsa_style", "swing"), FILTER = "all", SORT = {key: "swing", dir: -1}, SEL = null, ESEL = null;
-let RSEL = null, RSTOCK = null, RQFILTER = "all", RSFILTER = "all", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
+let RSEL = null, RSTOCK = null, RQFILTER = "all", RSECQ = "", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
+let RSTQFILTER = "all", RSFILTER = "all", RSTSEARCH = "", RSTSORT = {key: "flow_score", dir: -1}, RSTTRAIL = true;
 const CHARTS = {};
 
 // ---- tabs -------------------------------------------------------------------------------------------------------------
@@ -484,20 +485,42 @@ function renderStock(r) {
 
 // ---- Sector Rotation ------------------------------------------------------------------------------------------------------
 const QCOLOR = {Leading: "#12784A", Improving: "#1D4ED8", Weakening: "#8F5300", Lagging: "#C23A30"};
+const QUADS = ["Leading", "Improving", "Weakening", "Lagging"];
 function rrkDelta(d) {
   if (d == null || d === 0) return `<span class="mute">–</span>`;
   return d > 0 ? `<span class="up">▲ +${d}</span>` : `<span class="down">▼ ${d}</span>`;
 }
-function rrgSvg(sectors, benchmarks) {
+function rotSort(rows, cols, sortObj) {
+  const col = cols.find(c => c[0] === sortObj.key) || cols[0];
+  return [...rows].sort((a, b) => {
+    const x = col[2](a), y = col[2](b);
+    if (x == null && y == null) return 0;
+    if (x == null) return 1;
+    if (y == null) return -1;
+    return (typeof x === "string" ? x.localeCompare(y) : x - y) * sortObj.dir;
+  });
+}
+function rotTh(cols, sortObj, attr) {
+  return cols.map(c => {
+    const active = sortObj.key === c[0];
+    const arrow = active ? (sortObj.dir < 0 ? " ▾" : " ▴") : ` <span class="mute" style="opacity:.45">↕</span>`;
+    return `<th class="sort ${c[3] ? "r" : ""} ${active ? "sorted" : ""}" ${attr}="${c[0]}" title="Click to sort by ${esc(c[1])}">${c[1]}${arrow}</th>`;
+  }).join("");
+}
+function rrgSvg(items, opts) {
+  const {benchmarks = [], showTrail = true, selected = null, attr = "data-rkey",
+         getKey = x => x.key, getLabel = x => x.label.replace(/^Nifty\s+/i, "").replace(/\s*\(.*\)/, ""),
+         xlabel = "Nifty 50", ariaLabel = "Rotation Map"} = opts || {};
   const pts = [];
-  const list = [...sectors, ...(benchmarks || [])];
-  list.forEach(s => {
+  const all = [...items, ...benchmarks];
+  all.forEach(s => {
+    if (s.rs_ratio == null || s.rs_momentum == null) return;
     pts.push([s.rs_ratio, s.rs_momentum]);
-    if (RTRAIL && s.trail) s.trail.forEach(t => pts.push([t.rs_ratio, t.rs_momentum]));
+    if (showTrail && s.trail) s.trail.forEach(t => pts.push([t.rs_ratio, t.rs_momentum]));
   });
   const dx = Math.max(2.5, ...pts.map(p => Math.abs(p[0] - 100))) * 1.18;
-  const dy = Math.max(1.5, ...pts.map(p => Math.abs(p[1] - 100))) * 1.22;
-  const W = 640, H = 430, P = 34;
+  const dy = Math.max(1.5, ...pts.map(p => Math.abs(p[1] - 100))) * 1.24;
+  const W = 680, H = 440, P = 34;
   const sx = v => P + ((v - (100 - dx)) / (2 * dx)) * (W - 2 * P);
   const sy = v => H - P - ((v - (100 - dy)) / (2 * dy)) * (H - 2 * P);
   const cx = sx(100), cy = sy(100);
@@ -508,34 +531,90 @@ function rrgSvg(sectors, benchmarks) {
     <rect x="${P}" y="${cy}" width="${cx - P}" height="${H - P - cy}" fill="#FEF2F2"/>
     <line x1="${cx}" y1="${P}" x2="${cx}" y2="${H - P}" stroke="#94A3B8" stroke-dasharray="4 4"/>
     <line x1="${P}" y1="${cy}" x2="${W - P}" y2="${cy}" stroke="#94A3B8" stroke-dasharray="4 4"/>
-    <text x="${P + 8}" y="${P + 16}" font-size="11.5" font-weight="700" fill="#1D4ED8">IMPROVING (Money moving in)</text>
+    <text x="${P + 8}" y="${P + 16}" font-size="11.5" font-weight="700" fill="#1D4ED8">IMPROVING (Rotating in)</text>
     <text x="${W - P - 8}" y="${P + 16}" text-anchor="end" font-size="11.5" font-weight="700" fill="#12784A">LEADING (Strong + Inflow)</text>
-    <text x="${W - P - 8}" y="${H - P - 8}" text-anchor="end" font-size="11.5" font-weight="700" fill="#8F5300">WEAKENING (Money rotating out)</text>
+    <text x="${W - P - 8}" y="${H - P - 8}" text-anchor="end" font-size="11.5" font-weight="700" fill="#8F5300">WEAKENING (Rotating out)</text>
     <text x="${P + 8}" y="${H - P - 8}" font-size="11.5" font-weight="700" fill="#C23A30">LAGGING (Weak + Outflow)</text>`;
-  const benchNodes = (benchmarks || []).map(b => {
+  const benchNodes = benchmarks.map(b => {
     const x = sx(b.rs_ratio), y = sy(b.rs_momentum);
     return `<g opacity="0.72"><rect x="${x - 4}" y="${y - 4}" width="8" height="8" transform="rotate(45 ${x} ${y})" fill="#475569" stroke="#fff"/>
       <text x="${x + 7}" y="${y + 3}" font-size="10.5" font-weight="600" fill="#475569">${esc(b.code)}</text></g>`;
   }).join("");
-  const nodes = sectors.map(s => {
-    const col = QCOLOR[s.quadrant] || "#1E2756", sel = RSEL === s.key;
+  const nodes = items.filter(s => s.rs_ratio != null && s.rs_momentum != null).map(s => {
+    const k = getKey(s), col = QCOLOR[s.quadrant] || "#1E2756", sel = selected === k;
     const x = sx(s.rs_ratio), y = sy(s.rs_momentum);
-    const trail = (RTRAIL && s.trail && s.trail.length > 1)
+    const trail = (showTrail && s.trail && s.trail.length > 1)
       ? `<polyline fill="none" stroke="${col}" stroke-width="${sel ? 2.4 : 1.3}" stroke-opacity="${sel ? 0.9 : 0.45}" points="${s.trail.map(t => `${sx(t.rs_ratio).toFixed(1)},${sy(t.rs_momentum).toFixed(1)}`).join(" ")}"/>
          <circle cx="${sx(s.trail[0].rs_ratio).toFixed(1)}" cy="${sy(s.trail[0].rs_momentum).toFixed(1)}" r="2.2" fill="${col}" fill-opacity="0.5"/>`
       : "";
-    const shortLbl = s.label.replace(/^Nifty\s+/i, "").replace(/\s*\(.*\)/, "");
-    return `<g class="rrgnode" data-rkey="${esc(s.key)}">${trail}
+    return `<g class="rrgnode" ${attr}="${esc(k)}">${trail}
       ${sel ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="10.5" fill="none" stroke="#F0A830" stroke-width="3"/>` : ""}
       <circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${sel ? 6.5 : 5.2}" fill="${col}" stroke="#fff" stroke-width="1.5"/>
-      <text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}">${esc(shortLbl)}</text>
-      <title>${esc(s.label)} (${esc(s.code)}): ${esc(s.quadrant)} · RS-Ratio ${n(s.rs_ratio)} · RS-Mom ${n(s.rs_momentum)} · 1W ${n(s.ret_1w)}%</title></g>`;
+      <text x="${(x + 8).toFixed(1)}" y="${(y + 4).toFixed(1)}">${esc(getLabel(s))}</text>
+      <title>${esc(s.label || k)} (${esc(s.code || k)}): ${esc(s.quadrant)} · RS-Ratio ${n(s.rs_ratio)} · RS-Mom ${n(s.rs_momentum)} · 1W ${n(s.ret_1w)}%</title></g>`;
   }).join("");
-  return `<div class="rrgwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sector Rotation Map">${quads}
-    <text x="${W / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#5F6783">← Lagging Nifty 50 (RS-Ratio &lt; 100) · Outperforming Nifty 50 (RS-Ratio &gt; 100) →</text>
+  return `<div class="rrgwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ariaLabel)}">${quads}
+    <text x="${W / 2}" y="${H - 8}" text-anchor="middle" font-size="11" fill="#5F6783">← Lagging ${esc(xlabel)} (RS-Ratio &lt; 100) · Outperforming ${esc(xlabel)} (RS-Ratio &gt; 100) →</text>
     <text x="13" y="${H / 2}" text-anchor="middle" font-size="11" fill="#5F6783" transform="rotate(-90 13 ${H / 2})">Momentum / Flow Velocity (RS-Mom) →</text>
     ${benchNodes}${nodes}</svg></div>`;
 }
+
+const SEC_COLS = [
+  ["rank", "Rank", s => s.rank, 1, 1],
+  ["label", "Sector", s => s.label, 0, 1],
+  ["quadrant", "Phase", s => s.quadrant, 0, 1],
+  ["flow_score", "Flow", s => s.flow_score, 1, -1],
+  ["ret_1d", "1D", s => s.ret_1d, 1, -1],
+  ["ret_1w", "1W", s => s.ret_1w, 1, -1],
+  ["ret_1m", "1M", s => s.ret_1m, 1, -1],
+  ["ret_3m", "3M", s => s.ret_3m, 1, -1],
+  ["excess_1m", "vs Nifty 1M", s => s.excess_1m, 1, -1],
+  ["rs_ratio", "RS-Ratio", s => s.rs_ratio, 1, -1],
+  ["rs_momentum", "RS-Mom", s => s.rs_momentum, 1, -1],
+  ["tv_surge", "Activity", s => s.tv_surge, 1, -1],
+  ["breadth", "Breadth >MA50", s => (s.breadth || {}).above_ma50_pct, 1, -1]
+];
+
+function renderSectorRows() {
+  const allSectors = ROT.sectors || [];
+  const q = RSECQ.trim().toLowerCase();
+  const filtered = allSectors.filter(s =>
+    (RQFILTER === "all" || s.quadrant === RQFILTER)
+    && (!q || (s.label + " " + s.code + " " + s.quadrant).toLowerCase().includes(q))
+  );
+  const sorted = rotSort(filtered, SEC_COLS, RSORT);
+  const cnt = $("#rseccount");
+  if (cnt) cnt.textContent = `Showing ${sorted.length} of ${allSectors.length}`;
+  const head = $("#rsechead"), body = $("#rsecbody");
+  if (!head || !body) return;
+  head.innerHTML = `<tr>${rotTh(SEC_COLS, RSORT, "data-rsort")}<th>1W Rank Δ</th></tr>`;
+  body.innerHTML = sorted.map(s => `<tr data-rkey="${esc(s.key)}" class="${RSEL === s.key ? "sel" : ""}">
+    <td class="r mute"><b>#${s.rank}</b></td>
+    <td><b>${esc(s.label)}</b><span class="sub">${esc(s.code)} · ${esc(s.kind)} (${(s.breadth || {}).stock_count ?? 0} stocks)</span></td>
+    <td><span class="qpill ${esc(s.quadrant)}">${esc(s.quadrant)}</span></td>
+    <td class="r ${s.flow_score >= 0 ? "flowin" : "flowout"}">${s.flow_score > 0 ? "+" : ""}${n(s.flow_score, 1)}</td>
+    <td class="r">${pct(s.ret_1d, 2)}</td><td class="r">${pct(s.ret_1w)}</td><td class="r">${pct(s.ret_1m)}</td><td class="r">${pct(s.ret_3m)}</td>
+    <td class="r">${pct(s.excess_1m)}</td>
+    <td class="r">${n(s.rs_ratio)}</td><td class="r">${n(s.rs_momentum)}</td>
+    <td class="r">${s.tv_surge == null ? "–" : `${n(s.tv_surge)}×`}</td>
+    <td class="r">${(s.breadth || {}).above_ma50_pct == null ? "–" : `${n(s.breadth.above_ma50_pct, 0)}% <span class="small mute">(${s.breadth.buy_count}B/${s.breadth.watch_count}W/${s.breadth.avoid_count}A)</span>`}</td>
+    <td>${rrkDelta(s.rank_delta_1w)}</td></tr>`).join("") || `<tr><td colspan="14" class="empty">No sector matches these filters.</td></tr>`;
+
+  head.querySelectorAll("[data-rsort]").forEach(th => th.onclick = () => {
+    const k = th.dataset.rsort, col = SEC_COLS.find(c => c[0] === k);
+    RSORT = {key: k, dir: RSORT.key === k ? -RSORT.dir : (col ? col[4] : -1)};
+    const sel = $("#rsortby"), dirBtn = $("#rsortdir");
+    if (sel) sel.value = RSORT.key;
+    if (dirBtn) dirBtn.textContent = RSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderSectorRows();
+  });
+  body.querySelectorAll("[data-rkey]").forEach(tr => tr.onclick = () => {
+    RSEL = tr.dataset.rkey; RSTQFILTER = "all"; RSFILTER = "all"; RSTSEARCH = ""; RSTOCK = null;
+    renderRotation();
+    $("#rotdetail").scrollIntoView({behavior: SMOOTH, block: "start"});
+  });
+}
+
 function renderRotation() {
   const el = $("#rotation");
   if (!ROT || !ROT.sectors || !ROT.sectors.length) {
@@ -546,13 +625,13 @@ function renderRotation() {
   const rbg = rg.state === "Bullish" ? "var(--upbg)" : rg.state === "Bearish" ? "var(--downbg)" : "var(--warnbg)";
   const rfg = rg.state === "Bullish" ? "var(--up)" : rg.state === "Bearish" ? "var(--down)" : "var(--warn)";
   const allSectors = ROT.sectors || [];
-  const filtered = RQFILTER === "all" ? allSectors : allSectors.filter(s => s.quadrant === RQFILTER);
+  const filteredMap = RQFILTER === "all" ? allSectors : allSectors.filter(s => s.quadrant === RQFILTER);
   if (!RSEL || !allSectors.find(s => s.key === RSEL)) RSEL = (ROT.flows.inflows[0] || allSectors[0]).key;
 
   const qCounts = {all: allSectors.length, Leading: 0, Improving: 0, Weakening: 0, Lagging: 0};
   allSectors.forEach(s => { qCounts[s.quadrant] = (qCounts[s.quadrant] || 0) + 1; });
 
-  const flowList = (rows, isIn) => rows.length ? `<table><thead><tr><th>Sector</th><th>Quadrant</th><th class="r">1W</th><th class="r">vs Nifty 1W</th><th class="r">Rank Δ (1W)</th><th class="r">Activity</th></tr></thead><tbody>
+  const flowList = rows => rows.length ? `<table><thead><tr><th>Sector</th><th>Quadrant</th><th class="r">1W</th><th class="r">vs Nifty 1W</th><th class="r">Rank Δ (1W)</th><th class="r">Activity</th></tr></thead><tbody>
     ${rows.map(x => `<tr data-rkey="${esc(x.key)}"><td><b>${esc(x.label)}</b> <span class="small mute">${esc(x.code)}</span></td>
       <td><span class="qpill ${esc(x.quadrant)}">${esc(x.quadrant)}</span></td>
       <td class="r">${pct(allSectors.find(s => s.key === x.key)?.ret_1w)}</td>
@@ -560,23 +639,11 @@ function renderRotation() {
       <td class="r">${rrkDelta(x.rank_delta_1w)}</td>
       <td class="r">${x.tv_surge == null ? "–" : `${n(x.tv_surge)}×`}</td></tr>`).join("")}</tbody></table>` : `<div class="empty small">None today</div>`;
 
-  const sCols = [
-    ["rank", "Rank", s => s.rank, 1], ["label", "Sector", s => s.label, 0], ["quadrant", "Phase", s => s.quadrant, 0],
-    ["flow_score", "Flow", s => s.flow_score, 1], ["ret_1d", "1D", s => s.ret_1d ?? -999, 1], ["ret_1w", "1W", s => s.ret_1w ?? -999, 1],
-    ["ret_1m", "1M", s => s.ret_1m ?? -999, 1], ["ret_3m", "3M", s => s.ret_3m ?? -999, 1], ["excess_1m", "vs Nifty 1M", s => s.excess_1m ?? -999, 1],
-    ["rs_ratio", "RS-Ratio", s => s.rs_ratio, 1], ["rs_momentum", "RS-Mom", s => s.rs_momentum, 1], ["tv_surge", "Activity", s => s.tv_surge ?? -1, 1],
-    ["breadth", "Breadth >MA50", s => (s.breadth || {}).above_ma50_pct ?? -1, 1]
-  ];
-  const scol = sCols.find(c => c[0] === RSORT.key) || sCols[3];
-  const sorted = [...filtered].sort((a, b) => {
-    const x = scol[2](a), y = scol[2](b);
-    return (x > y ? 1 : x < y ? -1 : 0) * RSORT.dir * (scol[3] ? 1 : -1);
-  });
-
   const benchHtml = (ROT.benchmarks || []).map(b => `<span class="chip" style="background:var(--bg);color:var(--ink);border:1px solid var(--line)">
     <b>${esc(b.label)}</b> (${esc(b.code)}): <span class="qpill ${esc(b.quadrant)}">${esc(b.quadrant)}</span> · 1W ${pct(b.ret_1w)} · 1M ${pct(b.ret_1m)}</span>`).join("");
 
   const topPicks = ROT.top_picks || [];
+  const secOptions = allSectors.slice().sort((a, b) => a.rank - b.rank).map(s => `<option value="${esc(s.key)}"${s.key === RSEL ? " selected" : ""}>#${s.rank} ${esc(s.label)} (${esc(s.quadrant)})</option>`).join("");
   el.innerHTML = `
     <div class="banner" style="background:${rbg};color:${rfg}">
       Market regime on ${esc(ROT.date)}: <b>${esc(rg.state || "Mixed")}</b>
@@ -584,48 +651,55 @@ function renderRotation() {
       ${rg.breadth_ma50_pct != null ? ` · ${n(rg.breadth_ma50_pct, 0)}% of stocks &gt; MA50 (${n(rg.breadth_ma200_pct, 0)}% &gt; MA200)` : ""}
       <div style="font-weight:400;font-size:14px;margin-top:4px">${esc(rg.guidance || "")}</div>
     </div>
+    <div class="panel" style="padding:12px 16px">
+      <div class="row" style="justify-content:space-between;gap:12px">
+        <div class="row" style="gap:10px">
+          <label class="small"><b>Inspect a specific sector &amp; its stocks:</b>
+            <select id="rjumpsel" style="margin-left:6px;font-weight:600">${secOptions}</select></label>
+          <button class="btn ghost" id="rjumpbtn" type="button" style="padding:6px 12px;font-size:13.5px">View sector stocks ↓</button>
+        </div>
+        <span class="small mute">Click any sector on the map or table below to see which stocks inside it are Leading, Improving, Weakening, or Lagging.</span>
+      </div>
+    </div>
     <div class="rotgrid">
       <div class="panel">
         <div class="top" style="margin-bottom:8px">
           <div><h2 style="margin:0">Daily Sector Rotation Map (vs Nifty 50)</h2>
-            <div class="small mute">Shows every sector's relative trend (X) and momentum velocity (Y), plus 20-session trails. Click any sector to inspect its stocks.</div></div>
+            <div class="small mute">Relative trend (X) vs momentum velocity (Y), with 20-session trails. Click any sector dot.</div></div>
           <label class="ck small"><input type="checkbox" id="rtrail" ${RTRAIL ? "checked" : ""}> Show 20d trails</label>
         </div>
         <div class="row" style="margin-bottom:10px;gap:6px">
-          ${["all", "Leading", "Improving", "Weakening", "Lagging"].map(q => `<button class="btn ${RQFILTER === q ? "" : "ghost"}" data-rq="${q}" style="padding:4px 10px;font-size:13px">${q === "all" ? "All sectors" : q} (${qCounts[q] || 0})</button>`).join("")}
+          ${["all", ...QUADS].map(q => `<button class="btn ${RQFILTER === q ? "" : "ghost"}" data-rq="${q}" style="padding:4px 10px;font-size:13px">${q === "all" ? "All sectors" : q} (${qCounts[q] || 0})</button>`).join("")}
         </div>
-        ${rrgSvg(filtered, ROT.benchmarks)}
+        ${rrgSvg(filteredMap, {benchmarks: ROT.benchmarks, showTrail: RTRAIL, selected: RSEL, attr: "data-rkey", xlabel: "Nifty 50", ariaLabel: "Sector Rotation Map"})}
       </div>
       <div>
         <div class="panel"><h2>Money Moving In (All inflow / improving sectors)</h2>
           <div class="small mute" style="margin-bottom:6px">Positive relative momentum vs Nifty 50 &amp; rising rank.</div>
-          <div class="scroll clickrow">${flowList(ROT.flows.inflows || [], true)}</div></div>
+          <div class="scroll clickrow">${flowList(ROT.flows.inflows || [])}</div></div>
         <div class="panel"><h2>Money Moving Out (Weakening / lagging sectors)</h2>
           <div class="small mute" style="margin-bottom:6px">Losing relative momentum or dropping in rank.</div>
-          <div class="scroll clickrow">${flowList(ROT.flows.outflows || [], false)}</div></div>
+          <div class="scroll clickrow">${flowList(ROT.flows.outflows || [])}</div></div>
       </div>
     </div>
     ${benchHtml ? `<div class="panel" style="padding:10px 14px"><div class="row" style="gap:8px"><span class="small mute"><b>Safe-haven &amp; size rotation:</b></span>${benchHtml}</div></div>` : ""}
     <div class="panel">
-      <div class="top"><div><h2 style="margin:0">All Sectors Breakdown (${sorted.length})</h2>
-        <div class="small mute">Click any sector row to view its top 4 candidates AND every Nifty 500 stock inside it.</div></div></div>
+      <div class="top" style="gap:10px">
+        <div><h2 style="margin:0">All Sectors Breakdown</h2>
+          <div class="small mute" id="rseccount"></div></div>
+        <div class="row" style="gap:8px">
+          <input type="search" id="rsecq" value="${esc(RSECQ)}" placeholder="Filter sectors…" aria-label="Filter sectors" style="width:170px;padding:6px 10px;font-size:13.5px">
+          <label class="small">Sort by <select id="rsortby" style="padding:6px 8px;font-size:13.5px">${SEC_COLS.map(c => `<option value="${c[0]}"${RSORT.key === c[0] ? " selected" : ""}>${esc(c[1])}</option>`).join("")}</select></label>
+          <button class="btn ghost" id="rsortdir" type="button" style="padding:6px 10px;font-size:13.5px">${RSORT.dir < 0 ? "High → Low" : "Low → High"}</button>
+        </div>
+      </div>
       <div class="scroll" style="margin-top:8px"><table class="clickrow">
-        <thead><tr>${sCols.map(c => `<th class="sort ${c[3] ? "r" : ""} ${RSORT.key === c[0] ? "sorted" : ""}" data-rsort="${c[0]}">${c[1]}${RSORT.key === c[0] ? (RSORT.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("")}<th>1W Rank Δ</th></tr></thead>
-        <tbody>${sorted.map(s => `<tr data-rkey="${esc(s.key)}" class="${RSEL === s.key ? "sel" : ""}">
-          <td class="r mute"><b>#${s.rank}</b></td>
-          <td><b>${esc(s.label)}</b><span class="sub">${esc(s.code)} · ${esc(s.kind)} (${(s.breadth || {}).stock_count ?? 0} stocks)</span></td>
-          <td><span class="qpill ${esc(s.quadrant)}">${esc(s.quadrant)}</span></td>
-          <td class="r ${s.flow_score >= 0 ? "flowin" : "flowout"}">${s.flow_score > 0 ? "+" : ""}${n(s.flow_score, 1)}</td>
-          <td class="r">${pct(s.ret_1d, 2)}</td><td class="r">${pct(s.ret_1w)}</td><td class="r">${pct(s.ret_1m)}</td><td class="r">${pct(s.ret_3m)}</td>
-          <td class="r">${pct(s.excess_1m)}</td>
-          <td class="r">${n(s.rs_ratio)}</td><td class="r">${n(s.rs_momentum)}</td>
-          <td class="r">${s.tv_surge == null ? "–" : `${n(s.tv_surge)}×`}</td>
-          <td class="r">${(s.breadth || {}).above_ma50_pct == null ? "–" : `${n(s.breadth.above_ma50_pct, 0)}% <span class="small mute">(${s.breadth.buy_count}B/${s.breadth.watch_count}W/${s.breadth.avoid_count}A)</span>`}</td>
-          <td>${rrkDelta(s.rank_delta_1w)}</td></tr>`).join("")}</tbody></table></div>
+        <thead id="rsechead"></thead>
+        <tbody id="rsecbody"></tbody></table></div>
     </div>
     <div class="panel">
       <h2>Top Stock Candidates Across Rotating Sectors (${esc(rg.state)} regime)</h2>
-      <div class="small mute" style="margin-bottom:8px">Top liquid stocks inside Leading &amp; Improving sectors (click any stock to view its chart and full trade plan).</div>
+      <div class="small mute" style="margin-bottom:8px">Top liquid stocks inside Leading &amp; Improving sectors (click any stock to inspect its sector and chart).</div>
       ${topPicks.length ? `<div class="scroll"><table class="clickrow"><thead><tr><th>Stock</th><th>Sector</th><th class="r">Price</th><th class="r">1W</th><th class="r">1M</th><th class="r">vs Nifty 3M</th><th class="r">Swing</th><th>Setup</th><th class="r">Entry / Stop</th><th class="r">Target 1 (2R)</th></tr></thead><tbody>
         ${topPicks.map(p => `<tr data-rcode="${esc(p.code)}" data-rsec="${esc(p.sector_key)}" class="${RSTOCK === p.code ? "sel" : ""}">
           <td><span class="tk">${esc(p.code)}</span><span class="nm">${esc(p.name)}</span></td>
@@ -638,48 +712,196 @@ function renderRotation() {
           <td class="r nw up">${inr(p.target1)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty small">No qualifying candidates found.</div>`}
     </div>`;
 
+  renderSectorRows();
+  $("#rjumpsel").onchange = e => { RSEL = e.target.value; RSTQFILTER = "all"; RSFILTER = "all"; RSTSEARCH = ""; RSTOCK = null; renderRotation(); $("#rotdetail").scrollIntoView({behavior: SMOOTH, block: "start"}); };
+  $("#rjumpbtn").onclick = () => { $("#rotdetail").scrollIntoView({behavior: SMOOTH, block: "start"}); };
   $("#rtrail").onchange = e => { RTRAIL = e.target.checked; renderRotation(); };
+  $("#rsecq").oninput = e => { RSECQ = e.target.value; renderSectorRows(); };
+  $("#rsortby").onchange = e => {
+    const k = e.target.value, col = SEC_COLS.find(c => c[0] === k);
+    RSORT = {key: k, dir: col ? col[4] : -1};
+    $("#rsortdir").textContent = RSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderSectorRows();
+  };
+  $("#rsortdir").onclick = () => {
+    RSORT = {key: RSORT.key, dir: -RSORT.dir};
+    $("#rsortdir").textContent = RSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderSectorRows();
+  };
   document.querySelectorAll("[data-rq]").forEach(b => b.onclick = () => { RQFILTER = b.dataset.rq; renderRotation(); });
-  document.querySelectorAll("[data-rsort]").forEach(th => th.onclick = () => {
-    const k = th.dataset.rsort;
-    RSORT = {key: k, dir: RSORT.key === k ? -RSORT.dir : -1};
-    renderRotation();
-  });
   document.querySelectorAll("[data-rkey]").forEach(node => node.onclick = () => {
-    RSEL = node.dataset.rkey;
+    RSEL = node.dataset.rkey; RSTQFILTER = "all"; RSFILTER = "all"; RSTSEARCH = ""; RSTOCK = null;
     renderRotation();
     $("#rotdetail").scrollIntoView({behavior: SMOOTH, block: "start"});
   });
   document.querySelectorAll("[data-rcode]").forEach(tr => tr.onclick = () => {
     if (tr.dataset.rsec) RSEL = tr.dataset.rsec;
-    RSTOCK = tr.dataset.rcode;
+    RSTOCK = tr.dataset.rcode; RSTQFILTER = "all"; RSFILTER = "all"; RSTSEARCH = "";
     renderRotation();
     $("#rotstockdetail").scrollIntoView({behavior: SMOOTH, block: "start"});
   });
   renderRotDetail();
 }
 
+const STK_COLS = [
+  ["rank", "Sector Rank", x => x.rot.rank, 1, 1],
+  ["code", "Stock", x => x.r.code, 0, 1],
+  ["quadrant", "Phase", x => x.rot.quadrant, 0, 1],
+  ["flow_score", "Flow", x => x.rot.flow_score, 1, -1],
+  ["price", "Price", x => x.r.price, 1, -1],
+  ["change_pct", "1D", x => x.r.change_pct, 1, -1],
+  ["ret_1w", "1W", x => x.r.ret_1w, 1, -1],
+  ["ret_1m", "1M", x => x.r.ret_1m, 1, -1],
+  ["ret_3m", "3M", x => x.r.ret_3m, 1, -1],
+  ["rs_ratio", "RS-Ratio", x => x.rot.rs_ratio, 1, -1],
+  ["rs_momentum", "RS-Mom", x => x.rot.rs_momentum, 1, -1],
+  ["rs_3m", "vs Nifty 3M", x => x.r.swing.rs_3m, 1, -1],
+  ["swing", "Swing", x => x.r.swing.score, 1, -1],
+  ["short", "Short-term", x => x.r.short.score, 1, -1],
+  ["tv", "₹ Cr/day", x => x.r.traded_value_cr, 1, -1]
+];
+
+function sectorStockItems(s) {
+  const srot = s.stock_rot || {}, codeSet = new Set(s.codes || []);
+  return (SCAN ? SCAN.stocks : []).filter(r => codeSet.has(r.code)).map(r => {
+    const sr = srot[r.code] || {};
+    const rsRatio = sr.rs_ratio ?? (100 + (r.swing.rs_3m || 0) * 0.25);
+    const rsMom = sr.rs_momentum ?? (100 + ((r.ret_1w || 0) - (s.ret_1w || 0)) * 0.25);
+    const quad = sr.quadrant || (rsRatio >= 100 && rsMom >= 100 ? "Leading" : rsRatio >= 100 ? "Weakening" : rsMom >= 100 ? "Improving" : "Lagging");
+    return {
+      r,
+      code: r.code,
+      label: r.code,
+      quadrant: quad,
+      rs_ratio: rsRatio,
+      rs_momentum: rsMom,
+      ret_1w: r.ret_1w,
+      trail: sr.trail || [],
+      rot: {
+        rank: sr.rank ?? null,
+        quadrant: quad,
+        flow_score: sr.flow_score ?? ((r.ret_1w || 0) - (s.ret_1w || 0)),
+        rs_ratio: rsRatio,
+        rs_momentum: rsMom,
+      }
+    };
+  });
+}
+
+function renderRotStockRows(s, allItems) {
+  const q = RSTSEARCH.trim().toLowerCase();
+  const filtered = allItems.filter(x =>
+    (RSTQFILTER === "all" || x.rot.quadrant === RSTQFILTER)
+    && (RSFILTER === "all" || x.r.swing.signal === RSFILTER)
+    && (!q || (x.r.code + " " + x.r.name + " " + x.rot.quadrant).toLowerCase().includes(q))
+  );
+  const sorted = rotSort(filtered, STK_COLS, RSTSORT);
+  const cnt = $("#rstkcount");
+  if (cnt) cnt.textContent = `Showing ${sorted.length} of ${allItems.length} stocks in ${s.label}`;
+  const head = $("#rstkhead"), body = $("#rstkbody");
+  if (!head || !body) return;
+  head.innerHTML = `<tr>${rotTh(STK_COLS, RSTSORT, "data-rstsort")}<th>Next results</th></tr>`;
+  body.innerHTML = sorted.map(x => {
+    const r = x.r, rt = x.rot;
+    return `<tr data-rstock="${esc(r.code)}" class="${RSTOCK === r.code ? "sel" : ""}">
+      <td class="r mute">${rt.rank == null ? "–" : `<b>#${rt.rank}</b>`}</td>
+      <td><span class="tk">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span></td>
+      <td><span class="qpill ${esc(rt.quadrant)}">${esc(rt.quadrant)}</span></td>
+      <td class="r ${rt.flow_score >= 0 ? "flowin" : "flowout"}">${rt.flow_score > 0 ? "+" : ""}${n(rt.flow_score, 1)}</td>
+      <td class="r">${inr(r.price)}</td><td class="r">${pct(r.change_pct, 2)}</td><td class="r">${pct(r.ret_1w)}</td><td class="r">${pct(r.ret_1m)}</td><td class="r">${pct(r.ret_3m)}</td>
+      <td class="r">${n(rt.rs_ratio)}</td><td class="r">${n(rt.rs_momentum)}</td>
+      <td class="r">${r.swing.rs_3m == null ? "–" : `<span class="${cls(r.swing.rs_3m)}">${r.swing.rs_3m > 0 ? "+" : ""}${n(r.swing.rs_3m, 1)}</span>`}</td>
+      <td class="r nw"><b>${r.swing.score ?? "–"}</b> <span class="pill ${sigCls(r.swing.signal)}">${esc(r.swing.signal)}</span></td>
+      <td class="r nw"><b>${r.short.score}</b> <span class="pill ${sigCls(r.short.label)}">${esc(r.short.label)}</span></td>
+      <td class="r">${n(r.traded_value_cr, 0)}</td>
+      <td class="r nw">${eventBadge(r.events)}</td></tr>`;
+  }).join("") || `<tr><td colspan="16" class="empty">No matching stocks in this sector.</td></tr>`;
+
+  head.querySelectorAll("[data-rstsort]").forEach(th => th.onclick = () => {
+    const k = th.dataset.rstsort, col = STK_COLS.find(c => c[0] === k);
+    RSTSORT = {key: k, dir: RSTSORT.key === k ? -RSTSORT.dir : (col ? col[4] : -1)};
+    const sel = $("#rstsortby"), dirBtn = $("#rstsortdir");
+    if (sel) sel.value = RSTSORT.key;
+    if (dirBtn) dirBtn.textContent = RSTSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderRotStockRows(s, allItems);
+  });
+  body.querySelectorAll("[data-rstock]").forEach(tr => tr.onclick = () => {
+    RSTOCK = tr.dataset.rstock;
+    renderRotDetail();
+    $("#rotstockdetail").scrollIntoView({behavior: SMOOTH, block: "start"});
+  });
+}
+
 function renderRotDetail() {
   const el = $("#rotdetail");
   if (!ROT || !RSEL) { el.innerHTML = ""; return; }
-  const s = (ROT.sectors || []).find(x => x.key === RSEL);
+  const allSectors = ROT.sectors || [];
+  const s = allSectors.find(x => x.key === RSEL);
   if (!s) { el.innerHTML = ""; return; }
   const b = s.breadth || {};
   const cands = s.candidates || [];
-  const codeSet = new Set(s.codes || []);
-  const allStocks = (SCAN ? SCAN.stocks : []).filter(r => codeSet.has(r.code) && (RSFILTER === "all" || r.swing.signal === RSFILTER));
-  if (!RSTOCK || !allStocks.find(r => r.code === RSTOCK)) {
-    RSTOCK = cands[0]?.code || allStocks[0]?.code || null;
+  const allItems = sectorStockItems(s);
+  if (!RSTOCK || !allItems.find(x => x.code === RSTOCK)) {
+    RSTOCK = cands[0]?.code || allItems[0]?.code || null;
   }
 
+  const qCounts = {all: allItems.length, Leading: 0, Improving: 0, Weakening: 0, Lagging: 0};
+  const byQuad = {Leading: [], Improving: [], Weakening: [], Lagging: []};
+  allItems.forEach(x => {
+    qCounts[x.rot.quadrant] = (qCounts[x.rot.quadrant] || 0) + 1;
+    if (byQuad[x.rot.quadrant]) byQuad[x.rot.quadrant].push(x);
+  });
+  QUADS.forEach(q => byQuad[q].sort((a, b) => (b.rot.flow_score ?? -999) - (a.rot.flow_score ?? -999)));
+
+  const mapItems = RSTQFILTER === "all" ? allItems : allItems.filter(x => x.rot.quadrant === RSTQFILTER);
+  const secOptions = allSectors.slice().sort((a, b) => a.rank - b.rank).map(x => `<option value="${esc(x.key)}"${x.key === s.key ? " selected" : ""}>#${x.rank} ${esc(x.label)} (${esc(x.quadrant)})</option>`).join("");
+
+  const quadSummary = QUADS.map(q => {
+    const list = byQuad[q];
+    return `<div style="padding:10px 12px;border:1px solid var(--line);border-left:4px solid ${QCOLOR[q]};border-radius:8px;background:#fff;margin-bottom:8px">
+      <div class="row" style="justify-content:space-between;margin-bottom:4px">
+        <span class="qpill ${q}">${q} (${list.length})</span>
+        <span class="small mute">${q === "Leading" ? "Strong + Inflow" : q === "Improving" ? "Turning up early" : q === "Weakening" ? "Losing steam" : "Weak + Outflow"}</span>
+      </div>
+      <div class="row" style="gap:6px">${list.length ? list.map(x => `<button type="button" class="chip chipbtn ${RSTOCK === x.code ? "warn" : ""}" data-rstock="${esc(x.code)}" title="Click to view ${esc(x.code)} chart &amp; trade setup">
+        <b>${esc(x.code)}</b> ${x.r.ret_1w != null ? `${x.r.ret_1w > 0 ? "+" : ""}${n(x.r.ret_1w, 1)}%` : ""}</button>`).join("") : `<span class="small mute">None</span>`}</div>
+    </div>`;
+  }).join("");
+
   el.innerHTML = `<div class="panel">
-    <div class="top">
-      <div><h2 style="margin:0">${esc(s.label)} <span class="mute" style="font-weight:400">${esc(s.code)}</span> <span class="qpill ${esc(s.quadrant)}">${esc(s.quadrant)}</span></h2>
+    <div class="top" style="gap:12px">
+      <div>
+        <div class="row" style="gap:8px;margin-bottom:4px">
+          <h2 style="margin:0">${esc(s.label)} <span class="mute" style="font-weight:400">${esc(s.code)}</span></h2>
+          <span class="qpill ${esc(s.quadrant)}">${esc(s.quadrant)}</span>
+          <label class="small" style="margin-left:6px">Switch sector: <select id="rselsec" style="padding:4px 8px;font-size:13.5px;font-weight:600">${secOptions}</select></label>
+        </div>
         <div class="small mute">Rank #${s.rank} (1D ${rrkDelta(s.rank_delta_1d)} · 1W ${rrkDelta(s.rank_delta_1w)} · 1M ${rrkDelta(s.rank_delta_1m)}) ·
           RS-Ratio ${n(s.rs_ratio)} · RS-Mom ${n(s.rs_momentum)} · Activity ${s.tv_surge == null ? "–" : `${n(s.tv_surge)}×`} ·
-          Breadth: ${b.buy_count || 0} Buy / ${b.watch_count || 0} Watch / ${b.avoid_count || 0} Avoid (${b.above_ma50_pct == null ? "–" : `${n(b.above_ma50_pct, 0)}% > MA50`})</div></div>
+          Breadth: ${b.buy_count || 0} Buy / ${b.watch_count || 0} Watch / ${b.avoid_count || 0} Avoid (${b.above_ma50_pct == null ? "–" : `${n(b.above_ma50_pct, 0)}% > MA50`})</div>
+      </div>
       <div style="text-align:right"><b>${s.kind === "ETF" ? inr(s.price) : "Index basket"}</b> ${pct(s.ret_1d, 2)} <span class="small mute">1W ${pct(s.ret_1w)} · 1M ${pct(s.ret_1m)}</span></div>
     </div>
+
+    ${allItems.length ? `
+    <div class="rotgrid" style="margin-top:14px">
+      <div>
+        <div class="top" style="margin-bottom:6px">
+          <div><h4 style="margin:0">Stock Rotation inside ${esc(s.label)} (vs ${esc(s.label)})</h4>
+            <div class="small mute">See which stocks inside this sector are Leading, Improving, Weakening, or Lagging.</div></div>
+          <label class="ck small"><input type="checkbox" id="rsttrail" ${RSTTRAIL ? "checked" : ""}> Show 20d trails</label>
+        </div>
+        <div class="row" style="margin-bottom:8px;gap:6px">
+          ${["all", ...QUADS].map(q => `<button class="btn ${RSTQFILTER === q ? "" : "ghost"}" data-rstq="${q}" style="padding:3px 9px;font-size:12.5px">${q === "all" ? "All" : q} (${qCounts[q] || 0})</button>`).join("")}
+        </div>
+        ${rrgSvg(mapItems, {showTrail: RSTTRAIL, selected: RSTOCK, attr: "data-rstock", getKey: x => x.code, getLabel: x => x.code, xlabel: s.label, ariaLabel: `${s.label} Stock Rotation Map`})}
+      </div>
+      <div>
+        <h4 style="margin:0 0 8px">Stocks by Rotation Phase (click any stock)</h4>
+        ${quadSummary}
+      </div>
+    </div>` : ""}
+
     <h4>Top ${cands.length} trade candidates in ${esc(s.label)}</h4>
     ${cands.length ? `<div class="cards" style="margin-bottom:14px">${cands.map(c => `<div class="card ${RSTOCK === c.code ? "sel" : ""}" data-rstock="${esc(c.code)}">
       <div class="top"><div><h3 style="margin:0">${esc(c.code)}</h3><div class="code">${esc(c.name)}</div></div>
@@ -688,28 +910,42 @@ function renderRotDetail() {
       <div class="lv"><div><span>Entry</span><b>${inr(c.entry)}</b></div><div><span>Stop</span><b class="down">${inr(c.stop)}</b></div><div><span>Target 1 (2R)</span><b class="up">${inr(c.target1)}</b></div></div>
       <div class="small mute">${esc((c.setup || "no setup").replace(/_/g, " "))} · Risk ${n(c.risk_pct)}% · ₹${n(c.traded_value_cr, 0)} Cr/day${c.results_blocked ? ' · <span class="warn">results soon</span>' : ""}</div>
     </div>`).join("")}</div>` : `<div class="empty small">No constituent stocks found for this sector.</div>`}
-    <div class="top" style="margin-top:6px">
-      <h4 style="margin:0">All Nifty 500 stocks in ${esc(s.label)} (${allStocks.length})</h4>
-      <div class="row" style="gap:6px">${["all", "Buy", "Watch", "Avoid"].map(sig => `<button class="btn ${RSFILTER === sig ? "" : "ghost"}" data-rsig="${sig}" style="padding:3px 9px;font-size:12.5px">${sig === "all" ? "All" : sig}</button>`).join("")}</div>
+
+    <div class="top" style="margin-top:8px;gap:10px">
+      <div><h4 style="margin:0">All Nifty 500 stocks in ${esc(s.label)}</h4><div class="small mute" id="rstkcount"></div></div>
+      <div class="row" style="gap:6px">
+        <input type="search" id="rstq" value="${esc(RSTSEARCH)}" placeholder="Find stock in sector…" aria-label="Find stock in sector" style="width:170px;padding:5px 9px;font-size:13px">
+        ${["all", "Buy", "Watch", "Avoid"].map(sig => `<button class="btn ${RSFILTER === sig ? "" : "ghost"}" data-rsig="${sig}" style="padding:4px 9px;font-size:12.5px">${sig === "all" ? "All signals" : sig}</button>`).join("")}
+        <label class="small">Sort by <select id="rstsortby" style="padding:5px 7px;font-size:13px">${STK_COLS.map(c => `<option value="${c[0]}"${RSTSORT.key === c[0] ? " selected" : ""}>${esc(c[1])}</option>`).join("")}</select></label>
+        <button class="btn ghost" id="rstsortdir" type="button" style="padding:5px 9px;font-size:13px">${RSTSORT.dir < 0 ? "High → Low" : "Low → High"}</button>
+      </div>
     </div>
     <div class="scroll" style="margin-top:8px"><table class="clickrow">
-      <thead><tr><th>Stock</th><th class="r">Price</th><th class="r">1D</th><th class="r">1W</th><th class="r">1M</th><th class="r">3M</th><th class="r">vs Nifty 3M</th><th class="r">Swing</th><th class="r">Short-term</th><th class="r">₹ Cr/day</th><th class="r">Next results</th></tr></thead>
-      <tbody>${allStocks.map(r => `<tr data-rstock="${esc(r.code)}" class="${RSTOCK === r.code ? "sel" : ""}">
-        <td><span class="tk">${esc(r.code)}</span><span class="nm">${esc(r.name)}</span></td>
-        <td class="r">${inr(r.price)}</td><td class="r">${pct(r.change_pct, 2)}</td><td class="r">${pct(r.ret_1w)}</td><td class="r">${pct(r.ret_1m)}</td><td class="r">${pct(r.ret_3m)}</td>
-        <td class="r">${r.swing.rs_3m == null ? "–" : `<span class="${cls(r.swing.rs_3m)}">${r.swing.rs_3m > 0 ? "+" : ""}${n(r.swing.rs_3m, 1)}</span>`}</td>
-        <td class="r nw"><b>${r.swing.score ?? "–"}</b> <span class="pill ${sigCls(r.swing.signal)}">${esc(r.swing.signal)}</span></td>
-        <td class="r nw"><b>${r.short.score}</b> <span class="pill ${sigCls(r.short.label)}">${esc(r.short.label)}</span></td>
-        <td class="r">${n(r.traded_value_cr, 0)}</td>
-        <td class="r nw">${eventBadge(r.events)}</td></tr>`).join("") || `<tr><td colspan="11" class="empty">No matching stocks in this sector.</td></tr>`}</tbody>
+      <thead id="rstkhead"></thead>
+      <tbody id="rstkbody"></tbody>
     </table></div>
   </div>`;
 
-  document.querySelectorAll("[data-rsig]").forEach(btn => btn.onclick = () => { RSFILTER = btn.dataset.rsig; renderRotDetail(); });
-  document.querySelectorAll("[data-rstock]").forEach(node => node.onclick = () => {
+  renderRotStockRows(s, allItems);
+  $("#rselsec").onchange = e => { RSEL = e.target.value; RSTQFILTER = "all"; RSFILTER = "all"; RSTSEARCH = ""; RSTOCK = null; renderRotation(); };
+  if ($("#rsttrail")) $("#rsttrail").onchange = e => { RSTTRAIL = e.target.checked; renderRotDetail(); };
+  document.querySelectorAll("[data-rstq]").forEach(btn => btn.onclick = () => { RSTQFILTER = btn.dataset.rstq; renderRotDetail(); });
+  document.querySelectorAll("[data-rsig]").forEach(btn => btn.onclick = () => { RSFILTER = btn.dataset.rsig; renderRotStockRows(s, allItems); renderRotDetail(); });
+  if ($("#rstq")) $("#rstq").oninput = e => { RSTSEARCH = e.target.value; renderRotStockRows(s, allItems); };
+  if ($("#rstsortby")) $("#rstsortby").onchange = e => {
+    const k = e.target.value, col = STK_COLS.find(c => c[0] === k);
+    RSTSORT = {key: k, dir: col ? col[4] : -1};
+    $("#rstsortdir").textContent = RSTSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderRotStockRows(s, allItems);
+  };
+  if ($("#rstsortdir")) $("#rstsortdir").onclick = () => {
+    RSTSORT = {key: RSTSORT.key, dir: -RSTSORT.dir};
+    $("#rstsortdir").textContent = RSTSORT.dir < 0 ? "High → Low" : "Low → High";
+    renderRotStockRows(s, allItems);
+  };
+  el.querySelectorAll("[data-rstock]").forEach(node => node.onclick = () => {
     RSTOCK = node.dataset.rstock;
     renderRotDetail();
-    renderRotStockDetail();
     $("#rotstockdetail").scrollIntoView({behavior: SMOOTH, block: "start"});
   });
   renderRotStockDetail();
