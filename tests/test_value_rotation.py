@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from src.alpha_desk import build_alpha_desk
 from src.value_rotation import build_value_rotation, score_value
 
 
@@ -81,3 +82,8 @@ def test_build_value_rotation_ranks_and_combines(tmp_path: Path):
     assert out["items"][0]["sentiment_label"] == "Bullish"
     assert out["bear_items"][0]["code"] == "WEAK"
     assert out["bear_items"][0]["bear_score"] >= 60
+
+    ad = build_alpha_desk(scan, rotation, out)
+    assert ad["stage2_leaders"][0]["code"] == "GOOD"
+    assert ad["stage2_leaders"][0]["confluence_score"] > 60
+    assert ad["avoid_list"][0]["code"] == "WEAK"

@@ -29,6 +29,7 @@ from .delivery import analyze_delivery
 from . import journal, portfolio as pf
 from .rotation import build_rotation
 from .value_rotation import build_value_rotation
+from .alpha_desk import build_alpha_desk
 from .scorecard import scorecard
 from .events import EventService
 from .india.market import now_ist
@@ -238,6 +239,7 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
     try:
         val_rot = build_value_rotation(scan, rotation, base / "cache", search=app.search, log=log)
         _dump(data_dir / "value_rotation.json", val_rot)
+        _dump(data_dir / "alpha_desk.json", build_alpha_desk(scan, rotation, val_rot, prices))
     except Exception as e:
         logger.exception("value_rotation")
         problems.append(f"value + rotation failed: {e}")

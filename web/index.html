@@ -175,7 +175,7 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
   <p class="daysum" id="daysum"></p>
 </div></header>
 <nav id="tabs"><div class="in">
-  <button data-t="scan" class="on">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="valrot">Value + Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
+  <button data-t="alpha" class="on">Alpha Desk</button><button data-t="scan">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="valrot">Value + Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
   <button data-t="market">Market</button><button data-t="watch">Watchlist (AI)</button><button data-t="evidence">Evidence</button>
 </div></nav>
 <main>
@@ -197,7 +197,12 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
     provider account. Each question uses your paid credits. The automatic daily AI analysis (Watchlist tab) is separate: it uses a key stored as a GitHub secret.</div>
 </section>
 
-<section id="t-scan">
+<section id="t-alpha">
+  <div id="alphadesk"><div class="panel empty">Loading Alpha Desk…</div></div>
+  <div id="alphadetail"></div>
+</section>
+
+<section id="t-scan" hidden>
   <div class="ask"><span>Show</span><select class="univ" aria-label="Which stocks to show"></select><span>for</span>
     <div class="seg" id="style"><button data-s="swing">swing trades (2–8 weeks)</button><button data-s="short">short trades (days)</button></div>
     <input type="search" id="q" placeholder="Find a stock or industry" aria-label="Find a stock or industry"></div>
@@ -256,16 +261,17 @@ async function J(path) { const r = await fetch(path, {cache: "no-cache"}); if (!
 const price = s => { if (s == null) return null; if (typeof s === "number") return s; const m = String(s).replace(/MA\d+/g, " ").match(/(?:₹|Rs\.?)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\s*%)/); return m ? parseFloat(m[1].replace(/,/g, "")) : null; };
 const sigCls = s => s === "Buy" || s === "Strong Buy" ? "buy" : s === "Avoid" || s === "Sell" || s === "Reduce" || s === "Strong Sell" ? "sell" : "hold";
 
-let META = {}, SCAN = null, ROT = null, VALROT = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
+let META = {}, SCAN = null, ROT = null, VALROT = null, ALPHA = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
 let STYLE = store.get("dsa_style", "swing"), FILTER = "all", SORT = {key: "swing", dir: -1}, SEL = null, ESEL = null;
 let VRSEL = null, VRFILTER = "all", VRSEC = "all", VRSEARCH = "", VRSORT = {key: "combined_score", dir: -1};
+let ADSEL = null, ADBUCKET = "stage2";
 let RSEL = null, RSTOCK = null, RQFILTER = "all", RSECQ = "", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
 let RSTQFILTER = "all", RSFILTER = "all", RSTSEARCH = "", RSTSORT = {key: "flow_score", dir: -1}, RSTTRAIL = true;
 const CHARTS = {};
 
 // ---- tabs -------------------------------------------------------------------------------------------------------------
-const TABS = ["scan", "rot", "valrot", "port", "etf", "events", "market", "watch", "evidence"];
-const HASH = {portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", value: "valrot", "value-rotation": "valrot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
+const TABS = ["alpha", "scan", "rot", "valrot", "port", "etf", "events", "market", "watch", "evidence"];
+const HASH = {alpha: "alpha", "alpha-desk": "alpha", portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", value: "valrot", "value-rotation": "valrot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
 function showTab(t) {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === t));
   TABS.forEach(k => $("#t-" + k).hidden = k !== t);
@@ -1031,6 +1037,143 @@ function renderRotStockDetail() {
     <div class="grid2">${swingPanel(r.swing)}${eventsPanel(r.events)}</div>
     <div class="grid2">${shortPanel(r.short)}</div>`;
   drawChart("rchart", r.code, true, swingLevels(r.swing));
+}
+
+// ---- Alpha Desk (Single Portal) ------------------------------------------------------------------------------------------
+function renderAlphaDesk() {
+  const el = $("#alphadesk");
+  if (!el) return;
+  if (!ALPHA) {
+    el.innerHTML = `<div class="panel empty">No Alpha Desk data yet. Run <code>python main.py --build-site</code> to generate <code>data/alpha_desk.json</code>.</div>`;
+    return;
+  }
+  const sum = ALPHA.summary || {}, reg = ALPHA.regime || {};
+  const secs = ALPHA.top_sectors || [];
+  const list = ADBUCKET === "turnaround" ? (ALPHA.turnarounds || [])
+    : ADBUCKET === "avoid" ? (ALPHA.avoid_list || [])
+    : (ALPHA.stage2_leaders || []);
+
+  const secStrip = secs.map(s =>
+    `<span class="pill ${s.quadrant === "Leading" ? "buy" : "hold"}" style="margin:2px 4px 2px 0">${esc(s.label)} · ${esc(s.quadrant)} (${s.ret_1m > 0 ? "+" : ""}${n(s.ret_1m, 1)}% 1M)</span>`
+  ).join("");
+
+  el.innerHTML = `
+    <div class="panel">
+      <div class="top">
+        <div>
+          <h2>Alpha Desk — Single-Portal Confluence Radar</h2>
+          <div class="small mute">Synthesizes <b>Stage-2 Trend &amp; Multibagger DNA (9 checks)</b> + <b>Value &amp; Quality</b> + <b>JdK Sector Rotation</b> + <b>Sentiment</b>. Not guaranteed—built to surface high-upside leaders you can sit in with a 50-DMA trail.</div>
+        </div>
+        <div class="tiles">
+          ${tile("Market Regime", esc(reg.state || "–"), reg.guidance ? "Nifty 50 trend" : "")}
+          ${tile("High DNA (≥7/9)", sum.high_dna_count ?? 0, "Stage-2 leaders")}
+          ${tile("Turnarounds", sum.turnaround_count ?? 0, "Base re-ratings")}
+          ${tile("Downfall Avoid", sum.bear_avoid_count ?? 0, "Bear risk ≥ 60")}
+        </div>
+      </div>
+      ${secStrip ? `<div style="margin-top:10px"><span class="small mute"><b>Top Tailwind Sectors:</b> </span>${secStrip}</div>` : ""}
+      <div class="ask" style="margin-top:12px">
+        <div class="seg" id="adbucket">
+          <button data-b="stage2" class="${ADBUCKET === "stage2" ? "on" : ""}">Stage-2 Sit &amp; Ride Leaders (${(ALPHA.stage2_leaders || []).length})</button>
+          <button data-b="turnaround" class="${ADBUCKET === "turnaround" ? "on" : ""}">Turnaround / Re-Rating (${(ALPHA.turnarounds || []).length})</button>
+          <button data-b="avoid" class="${ADBUCKET === "avoid" ? "on" : ""}">Downfall / Avoid (${(ALPHA.avoid_list || []).length})</button>
+        </div>
+        <span class="small mute">as of ${esc(ALPHA.date || "")}</span>
+      </div>
+    </div>
+    <div class="panel scroll tablepanel">
+      <table class="clickrow">
+        <thead><tr>
+          <th>Stock</th><th>Sector &amp; Phase</th><th class="r">Price</th>
+          ${ADBUCKET === "avoid"
+            ? `<th>Downfall Reasons</th><th class="r">Value</th><th class="r">Rotation</th><th class="r">Bear Risk</th>`
+            : `<th class="r">DNA</th><th class="r">Value</th><th class="r">Rotation</th><th class="r">Sentiment</th><th class="r">50-DMA Trail</th><th class="r">Confluence</th>`}
+        </tr></thead>
+        <tbody>
+          ${list.length ? list.map(x => {
+            const rt = x.rotation || {}, rp = x.ride_plan || {};
+            if (ADBUCKET === "avoid") {
+              return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
+                <td><span class="tk">${esc(x.code)}</span><div class="small mute">${esc(x.name || "")}</div></td>
+                <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)} <span class="small mute">Stk: ${esc(rt.stock_quadrant || "–")}</span></div></td>
+                <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
+                <td class="small">${esc((x.bear_reasons || []).join(" · ") || "–")}</td>
+                <td class="r">${n(x.value_score, 0)}</td>
+                <td class="r">${n(x.rotation_score, 0)}</td>
+                <td class="r"><b class="down" style="font-size:16px">${n(x.bear_score, 0)}</b><div class="small">${vrPill(x.bear_tag)}</div></td>
+              </tr>`;
+            }
+            const dnaPill = x.dna_passed >= 7 ? "buy" : x.dna_passed >= 5 ? "hold" : "sell";
+            return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
+              <td><span class="tk">${esc(x.code)}</span><div class="small mute">${esc(x.name || "")}</div></td>
+              <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)} <span class="small mute">Stk: ${esc(rt.stock_quadrant || "–")}</span></div></td>
+              <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
+              <td class="r"><span class="pill ${dnaPill}">${x.dna_passed}/${x.dna_total}</span></td>
+              <td class="r"><b>${n(x.value_score, 0)}</b><div class="small mute">${esc(x.value_tag || "")}</div></td>
+              <td class="r"><b>${n(x.rotation_score, 0)}</b></td>
+              <td class="r"><b>${n(x.sentiment_score, 0)}</b><div class="small">${vrPill(x.sentiment_label)}</div></td>
+              <td class="r nw">${rp.ride_trail_ma50 ? inr(rp.ride_trail_ma50) : "–"}<div class="small mute">Stop ${rp.initial_stop ? inr(rp.initial_stop) : "–"}</div></td>
+              <td class="r"><b style="font-size:16px">${n(x.confluence_score, 1)}</b></td>
+            </tr>`;
+          }).join("") : `<tr><td colspan="9" class="empty">No candidates in this bucket right now.</td></tr>`}
+        </tbody>
+      </table>
+    </div>`;
+
+  el.querySelectorAll("#adbucket button").forEach(b => b.onclick = () => {
+    ADBUCKET = b.dataset.b; ADSEL = null; renderAlphaDesk(); renderAlphaDetail();
+  });
+  el.querySelectorAll("tbody tr[data-adcode]").forEach(tr => tr.onclick = () => {
+    ADSEL = tr.dataset.adcode;
+    renderAlphaDesk();
+    renderAlphaDetail();
+    const d = $("#alphadetail"); if (d) d.scrollIntoView({behavior: "smooth", block: "nearest"});
+  });
+  if (ADSEL) renderAlphaDetail();
+}
+
+function renderAlphaDetail() {
+  const el = $("#alphadetail");
+  if (!el || !ALPHA || !ADSEL) { if (el) el.innerHTML = ""; return; }
+  const pool = [...(ALPHA.stage2_leaders || []), ...(ALPHA.turnarounds || []), ...(ALPHA.avoid_list || [])];
+  const x = pool.find(i => i.code === ADSEL);
+  if (!x) { el.innerHTML = ""; return; }
+  const f = x.fundamentals || {}, rt = x.rotation || {}, sn = x.sentiment || {}, rp = x.ride_plan || {};
+  const dnaHtml = (x.dna_checks || []).map(c =>
+    `<tr><td>${c.pass ? "✅" : "⚠️"} ${esc(c.label)}</td><td class="r"><b>${c.pass ? "PASS" : "MISS"}</b></td></tr>`
+  ).join("");
+  const heads = (sn.headlines || []).map(h =>
+    `<li>${vrPill(h.tone === "positive" ? "Bullish" : h.tone === "negative" ? "Cautious" : "Neutral")} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></li>`
+  ).join("");
+
+  el.innerHTML = `
+    <div class="panel">
+      <div class="top dhead">
+        <div><h2><span class="tk" style="font-size:inherit">${esc(x.code)}</span> ${x.confluence_score != null ? `<span class="pill buy">Confluence ${n(x.confluence_score, 1)}</span>` : ""} ${vrPill(rt.sector_quadrant)} ${vrPill(x.sentiment_label)}</h2>
+          <div>${esc(x.name || "")} <span class="mute">${esc(x.industry || "")} · ATR ${x.atr_pct != null ? n(x.atr_pct, 1) + "%" : "–"} · Up/Dn Vol ${x.ud_volume_ratio != null ? n(x.ud_volume_ratio, 2) + "x" : "–"}</span></div></div>
+        <div style="text-align:right"><div class="px">${inr(x.price)}</div>${pct(x.change_pct, 2)} <span class="small mute">${rp.ride_trail_ma50 ? `50-DMA Trail: <b>${inr(rp.ride_trail_ma50)}</b>` : ""}</span></div>
+      </div>
+      <div id="adchart" class="chart" style="margin-top:8px"></div><div class="key">${chartKey(true)}</div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h3>9-Point Multibagger &amp; Ride DNA (${x.dna_passed ?? "–"}/${x.dna_total ?? 9})</h3>
+        ${dnaHtml ? `<table>${dnaHtml}</table>` : `<div class="small mute">${esc((x.bear_reasons || []).join(" · "))}</div>`}
+        ${rp.entry ? `<div class="small" style="margin-top:8px"><b>Sit &amp; Ride Plan:</b> Entry ${inr(rp.entry)} · Initial Stop ${inr(rp.initial_stop)} · Trail on weekly close below 50-DMA (${inr(rp.ride_trail_ma50)})</div>` : ""}
+      </div>
+      <div class="panel">
+        <h3>Fundamentals (${n(x.value_score, 0)}) &amp; Sentiment (${n(x.sentiment_score, 0)})</h3>
+        <table>
+          <tr><td>P/E · Fwd P/E · P/B</td><td class="r">${f.pe == null ? "–" : n(f.pe, 1)} · ${f.forward_pe == null ? "–" : n(f.forward_pe, 1)} · ${f.pb == null ? "–" : n(f.pb, 2)}</td></tr>
+          <tr><td>ROE · Debt/Equity</td><td class="r">${f.roe_pct == null ? "–" : n(f.roe_pct, 1) + "%"} · ${f.debt_to_equity == null ? "–" : n(f.debt_to_equity, 2)}</td></tr>
+          <tr><td>Rev / EPS Growth</td><td class="r">${pct(f.rev_growth_pct)} / ${pct(f.eps_growth_pct)}</td></tr>
+          <tr><td>Analyst Target (Upside)</td><td class="r">${sn.analyst_target ? inr(sn.analyst_target) : "–"} ${sn.upside_pct != null ? `(${sn.upside_pct > 0 ? "+" : ""}${n(sn.upside_pct, 1)}%)` : ""}</td></tr>
+        </table>
+        <h4 style="margin-top:10px">Recent News</h4>
+        ${heads ? `<ul class="small" style="margin:4px 0 0;padding-left:18px">${heads}</ul>` : `<div class="small mute">No recent headlines fetched.</div>`}
+      </div>
+    </div>`;
+  drawChart("adchart", x.code, true, null);
 }
 
 // ---- Value + Rotation + Sentiment -----------------------------------------------------------------------------------------
@@ -1894,17 +2037,17 @@ function renderPortfolio() {
 (async () => {
   try { META = await J("data/meta.json"); } catch (e) {
     $("#t-scan").innerHTML = `<div class="panel empty">No data yet. Run <code>python main.py --build-site</code> (or wait for the daily GitHub run).</div>`; detectLocal(); return; }
-  const [scan, rot, vr, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
-  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
+  const [scan, rot, vr, al, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/alpha_desk.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
+  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ALPHA = al.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
   renderChips(); renderMast();
   $("#foot").innerHTML = `${(META.problems || []).length ? `<b>Data notes:</b> ${esc(META.problems.join(" · "))}<br>` : ""}
     Built ${esc(META.generated_ist || "")}. Prices: Yahoo Finance (end of day). Events: NSE, Yahoo. Built automatically after the NSE close. For information and research, not investment advice.`;
   fillUnivSelects();
   setStyle(STYLE === "short" ? "short" : "swing");
-  renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
+  renderAlphaDesk(); renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
 
   const fromHash = HASH[location.hash.slice(1).toLowerCase()];
-  showTab(fromHash || (TABS.includes(store.get("dsa_tab", "scan")) ? store.get("dsa_tab", "scan") : "scan"));
+  showTab(fromHash || (TABS.includes(store.get("dsa_tab", "alpha")) ? store.get("dsa_tab", "alpha") : "alpha"));
   window.addEventListener("hashchange", () => { const t = HASH[location.hash.slice(1).toLowerCase()]; if (t) showTab(t); });
   detectLocal();
 })();
