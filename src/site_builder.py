@@ -28,6 +28,7 @@ import pandas as pd
 from .delivery import analyze_delivery
 from . import journal, portfolio as pf
 from .rotation import build_rotation
+from .value_rotation import build_value_rotation
 from .scorecard import scorecard
 from .events import EventService
 from .india.market import now_ist
@@ -234,6 +235,12 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
                         "sectors": [{k: s[k] for k in ("key", "label", "code", "quadrant", "flow_state", "flow_score", "rank", "rotation_score", "above_ma200")}
                                     for s in rotation["sectors"]]}
     _dump(data_dir / "rotation.json", rotation)
+    try:
+        val_rot = build_value_rotation(scan, rotation, base / "cache", search=app.search, log=log)
+        _dump(data_dir / "value_rotation.json", val_rot)
+    except Exception as e:
+        logger.exception("value_rotation")
+        problems.append(f"value + rotation failed: {e}")
     if scan["missing"]:
         problems.append(f"no price data for: {', '.join(scan['missing'])}")
     if not any(s.startswith("NSE") for r in scan["stocks"] for s in (r.get("events") or {}).get("sources", [])):

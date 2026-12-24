@@ -175,7 +175,7 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
   <p class="daysum" id="daysum"></p>
 </div></header>
 <nav id="tabs"><div class="in">
-  <button data-t="scan" class="on">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
+  <button data-t="scan" class="on">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="valrot">Value + Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
   <button data-t="market">Market</button><button data-t="watch">Watchlist (AI)</button><button data-t="evidence">Evidence</button>
 </div></nav>
 <main>
@@ -216,6 +216,11 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
   <div id="rotstockdetail"></div>
 </section>
 
+<section id="t-valrot" hidden>
+  <div id="valrot"><div class="panel empty">Loading Value + Rotation + Sentiment…</div></div>
+  <div id="valrotdetail"></div>
+</section>
+
 <section id="t-port" hidden><div id="port"><div class="panel empty">Loading…</div></div></section>
 
 <section id="t-etf" hidden>
@@ -251,15 +256,16 @@ async function J(path) { const r = await fetch(path, {cache: "no-cache"}); if (!
 const price = s => { if (s == null) return null; if (typeof s === "number") return s; const m = String(s).replace(/MA\d+/g, " ").match(/(?:₹|Rs\.?)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\s*%)/); return m ? parseFloat(m[1].replace(/,/g, "")) : null; };
 const sigCls = s => s === "Buy" || s === "Strong Buy" ? "buy" : s === "Avoid" || s === "Sell" || s === "Reduce" || s === "Strong Sell" ? "sell" : "hold";
 
-let META = {}, SCAN = null, ROT = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
+let META = {}, SCAN = null, ROT = null, VALROT = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
 let STYLE = store.get("dsa_style", "swing"), FILTER = "all", SORT = {key: "swing", dir: -1}, SEL = null, ESEL = null;
+let VRSEL = null, VRFILTER = "all", VRSEC = "all", VRSEARCH = "", VRSORT = {key: "combined_score", dir: -1};
 let RSEL = null, RSTOCK = null, RQFILTER = "all", RSECQ = "", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
 let RSTQFILTER = "all", RSFILTER = "all", RSTSEARCH = "", RSTSORT = {key: "flow_score", dir: -1}, RSTTRAIL = true;
 const CHARTS = {};
 
 // ---- tabs -------------------------------------------------------------------------------------------------------------
-const TABS = ["scan", "rot", "port", "etf", "events", "market", "watch", "evidence"];
-const HASH = {portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
+const TABS = ["scan", "rot", "valrot", "port", "etf", "events", "market", "watch", "evidence"];
+const HASH = {portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", value: "valrot", "value-rotation": "valrot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
 function showTab(t) {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === t));
   TABS.forEach(k => $("#t-" + k).hidden = k !== t);
@@ -1027,6 +1033,182 @@ function renderRotStockDetail() {
   drawChart("rchart", r.code, true, swingLevels(r.swing));
 }
 
+// ---- Value + Rotation + Sentiment -----------------------------------------------------------------------------------------
+function vrPill(lbl) {
+  const s = String(lbl || "");
+  const c = /Leading|Strong Value|Bullish|Buy/i.test(s) ? "buy"
+    : /Lagging|Trap|Weak|Cautious|Avoid|Sell/i.test(s) ? "sell" : "hold";
+  return `<span class="pill ${c}">${esc(s || "–")}</span>`;
+}
+
+function renderValueRotation() {
+  const el = $("#valrot");
+  if (!el) return;
+  if (!VALROT || !(VALROT.items || []).length) {
+    el.innerHTML = `<div class="panel empty">No Value + Rotation data yet. Run <code>python main.py --build-site</code> to generate <code>data/value_rotation.json</code>.</div>`;
+    return;
+  }
+  const all = VRFILTER === "bear" ? (VALROT.bear_items || VALROT.items || []) : (VALROT.items || []);
+  const inds = ["all", ...Array.from(new Set(all.map(x => x.industry).filter(Boolean))).sort()];
+  const q = VRSEARCH.trim().toLowerCase();
+
+  let rows = all.filter(x => {
+    if (VRFILTER === "sweet") {
+      if (!(x.value_score >= 55 && ["Improving", "Leading"].includes((x.rotation || {}).sector_quadrant) && x.sentiment_score >= 55)) return false;
+    } else if (VRFILTER === "value") {
+      if (x.value_score < 65) return false;
+    } else if (VRFILTER === "implead") {
+      if (!["Improving", "Leading"].includes((x.rotation || {}).sector_quadrant)) return false;
+    } else if (VRFILTER === "bear") {
+      if ((x.bear_score || 0) < 42) return false;
+    }
+    if (VRSEC !== "all" && x.industry !== VRSEC) return false;
+    if (q && !(x.code.toLowerCase().includes(q) || (x.name || "").toLowerCase().includes(q) || (x.industry || "").toLowerCase().includes(q))) return false;
+    return true;
+  });
+
+  const getVal = (x, k) => {
+    if (k === "pe") return (x.fundamentals || {}).pe;
+    if (k === "pb") return (x.fundamentals || {}).pb;
+    if (k === "roe") return (x.fundamentals || {}).roe_pct;
+    return x[k];
+  };
+  rows.sort((a, b) => {
+    const va = getVal(a, VRSORT.key), vb = getVal(b, VRSORT.key);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return (va - vb) * VRSORT.dir;
+  });
+
+  const th = (k, label, cls = "r") => `<th class="${cls}" style="cursor:pointer" data-vrsort="${k}">${label}${VRSORT.key === k ? (VRSORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+
+  el.innerHTML = `
+    <div class="panel">
+      <div class="top">
+        <div><h2>Value + Sector Rotation + Stock Sentiment</h2>
+          <div class="small mute">Blends fundamental <b>Value &amp; Quality</b> (40%), <b>JdK Sector/Stock Rotation</b> (35%), and <b>News + Analyst Sentiment</b> (25%). Click any stock for full breakdown &amp; chart.</div>
+        </div>
+        <div class="tiles">
+          ${tile("Scored", VALROT.total_scored ?? all.length, "Nifty 500")}
+          ${tile("Strong Value", VALROT.strong_value_count ?? 0, "Value ≥ 65")}
+          ${tile("Sweet Spot", VALROT.sweet_spot_count ?? 0, "Val + Imp/Lead + Bullish")}
+          ${tile("Bear / Downfall", VALROT.bear_risk_count ?? 0, "Bear Risk ≥ 60")}
+        </div>
+      </div>
+      <div class="ask" style="margin-top:12px">
+        <div class="seg" id="vrfilter">
+          <button data-f="all" class="${VRFILTER === "all" ? "on" : ""}">All</button>
+          <button data-f="sweet" class="${VRFILTER === "sweet" ? "on" : ""}">Sweet Spot (${VALROT.sweet_spot_count ?? 0})</button>
+          <button data-f="value" class="${VRFILTER === "value" ? "on" : ""}">Strong Value ≥65</button>
+          <button data-f="implead" class="${VRFILTER === "implead" ? "on" : ""}">Improving / Leading</button>
+          <button data-f="bear" class="${VRFILTER === "bear" ? "on" : ""}">Bear / Downfall (${VALROT.bear_risk_count ?? 0})</button>
+        </div>
+        <select id="vrsec" aria-label="Filter by industry">${inds.map(i => `<option value="${esc(i)}" ${VRSEC === i ? "selected" : ""}>${i === "all" ? "All industries" : esc(i)}</option>`).join("")}</select>
+        <input type="search" id="vrq" value="${esc(VRSEARCH)}" placeholder="Find stock or industry" aria-label="Find stock or industry">
+      </div>
+      <div class="small mute" style="margin-top:6px">Showing ${rows.length} of ${all.length} stocks · as of ${esc(VALROT.date || "")}</div>
+    </div>
+    <div class="panel scroll tablepanel">
+      <table class="clickrow">
+        <thead><tr>
+          <th>Stock</th><th>Sector &amp; Phase</th>${th("price", "Price")}${th("pe", "P/E")}${th("pb", "P/B")}${th("roe", "ROE%")}
+          ${th("value_score", "Value")}${th("rotation_score", "Rotation")}${th("sentiment_score", "Sentiment")}${VRFILTER === "bear" ? th("bear_score", "Bear Risk") : th("combined_score", "Combined")}
+        </tr></thead>
+        <tbody>
+          ${rows.length ? rows.map(x => {
+            const f = x.fundamentals || {}, rt = x.rotation || {}, sn = x.sentiment || {};
+            const up = sn.upside_pct;
+            return `<tr data-vrcode="${esc(x.code)}" class="${VRSEL === x.code ? "sel" : ""}">
+              <td><span class="tk">${esc(x.code)}</span><div class="small mute">${esc(x.name || "")}</div></td>
+              <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)} <span class="small mute">Stk: ${esc(rt.stock_quadrant || "–")}</span></div></td>
+              <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
+              <td class="r">${f.pe == null ? "–" : n(f.pe, 1)}</td>
+              <td class="r">${f.pb == null ? "–" : n(f.pb, 2)}</td>
+              <td class="r">${f.roe_pct == null ? "–" : n(f.roe_pct, 1) + "%"}</td>
+              <td class="r"><b>${n(x.value_score, 0)}</b><div class="small">${vrPill(x.value_tag)}</div></td>
+              <td class="r"><b>${n(x.rotation_score, 0)}</b><div class="small mute">RS ${f.pe != null && rt.rs_ratio != null ? n(rt.rs_ratio, 1) : (rt.rs_ratio != null ? n(rt.rs_ratio, 1) : "–")}</div></td>
+              <td class="r"><b>${n(x.sentiment_score, 0)}</b><div class="small">${vrPill(x.sentiment_label)}${up != null ? ` <span class="mute">${up > 0 ? "+" : ""}${n(up, 0)}%</span>` : ""}</div></td>
+              ${VRFILTER === "bear"
+                ? `<td class="r"><b class="down" style="font-size:16px">${n(x.bear_score, 0)}</b><div class="small">${vrPill(x.bear_tag)}</div></td>`
+                : `<td class="r"><b style="font-size:16px">${n(x.combined_score, 1)}</b></td>`}
+            </tr>`;
+          }).join("") : `<tr><td colspan="10" class="empty">No matching stocks for this filter.</td></tr>`}
+        </tbody>
+      </table>
+    </div>`;
+
+  el.querySelectorAll("#vrfilter button").forEach(b => b.onclick = () => {
+    VRFILTER = b.dataset.f;
+    VRSORT = VRFILTER === "bear" ? {key: "bear_score", dir: -1} : {key: "combined_score", dir: -1};
+    renderValueRotation();
+  });
+  const secSel = $("#vrsec"); if (secSel) secSel.onchange = () => { VRSEC = secSel.value; renderValueRotation(); };
+  const qEl = $("#vrq"); if (qEl) qEl.oninput = () => { VRSEARCH = qEl.value; renderValueRotation(); };
+  el.querySelectorAll("th[data-vrsort]").forEach(h => h.onclick = () => {
+    const k = h.dataset.vrsort;
+    VRSORT = VRSORT.key === k ? {key: k, dir: -VRSORT.dir} : {key: k, dir: k === "pe" || k === "pb" ? 1 : -1};
+    renderValueRotation();
+  });
+  el.querySelectorAll("tbody tr[data-vrcode]").forEach(tr => tr.onclick = () => {
+    VRSEL = tr.dataset.vrcode;
+    renderValueRotation();
+    renderValRotDetail();
+    const d = $("#valrotdetail"); if (d) d.scrollIntoView({behavior: "smooth", block: "nearest"});
+  });
+  if (VRSEL) renderValRotDetail();
+}
+
+function renderValRotDetail() {
+  const el = $("#valrotdetail");
+  if (!el || !VALROT || !VRSEL) { if (el) el.innerHTML = ""; return; }
+  const pool = VRFILTER === "bear" ? (VALROT.bear_items || VALROT.items || []) : (VALROT.items || []);
+  const x = pool.find(i => i.code === VRSEL) || (VALROT.items || []).find(i => i.code === VRSEL) || (VALROT.bear_items || []).find(i => i.code === VRSEL);
+  if (!x) { el.innerHTML = ""; return; }
+  const f = x.fundamentals || {}, rt = x.rotation || {}, sn = x.sentiment || {};
+  const heads = (sn.headlines || []).map(h =>
+    `<li>${vrPill(h.tone === "positive" ? "Bullish" : h.tone === "negative" ? "Cautious" : "Neutral")} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a> <span class="small mute">(${esc(h.source || "")}${h.date ? " · " + esc(h.date) : ""})</span></li>`
+  ).join("");
+
+  el.innerHTML = `
+    <div class="panel">
+      <div class="top dhead">
+        <div><h2><span class="tk" style="font-size:inherit">${esc(x.code)}</span> ${vrPill(x.value_tag)} ${vrPill(rt.sector_quadrant)} ${vrPill(x.sentiment_label)}</h2>
+          <div>${esc(x.name || "")} <span class="mute">in ${esc(x.industry || "")} · Swing: ${esc(x.swing_signal || "–")}</span></div></div>
+        <div style="text-align:right"><div class="px">${inr(x.price)}</div>${pct(x.change_pct, 2)} <span class="small mute">Combined: <b>${n(x.combined_score, 1)}</b>/100</span></div>
+      </div>
+      <div id="vrchart" class="chart" style="margin-top:8px"></div><div class="key">${chartKey(true)}</div>
+    </div>
+    <div class="grid2">
+      <div class="panel">
+        <h3>Value &amp; Quality (${n(x.value_score, 0)}/100)</h3>
+        <table>
+          <tr><td>Trailing / Forward P/E</td><td class="r">${f.pe == null ? "–" : n(f.pe, 1)} / ${f.forward_pe == null ? "–" : n(f.forward_pe, 1)}</td></tr>
+          <tr><td>Price / Book (P/B)</td><td class="r">${f.pb == null ? "–" : n(f.pb, 2)}</td></tr>
+          <tr><td>ROE · Debt/Equity</td><td class="r">${f.roe_pct == null ? "–" : n(f.roe_pct, 1) + "%"} · ${f.debt_to_equity == null ? "–" : n(f.debt_to_equity, 2)}</td></tr>
+          <tr><td>OCF / Net Profit</td><td class="r">${f.ocf_pat == null ? "–" : n(f.ocf_pat, 2) + "x"}</td></tr>
+          <tr><td>Revenue / EPS Growth</td><td class="r">${pct(f.rev_growth_pct)} / ${pct(f.eps_growth_pct)}</td></tr>
+          <tr><td>Div Yield · Promoter %</td><td class="r">${f.dividend_yield_pct == null ? "–" : n(f.dividend_yield_pct, 2) + "%"} · ${f.promoter_pct == null ? "–" : n(f.promoter_pct, 1) + "%"}</td></tr>
+        </table>
+        <div class="small" style="margin-top:8px"><b>Why:</b> ${(x.value_reasons || []).length ? esc(x.value_reasons.join(" · ")) : "No standout value triggers."}</div>
+      </div>
+      <div class="panel">
+        <h3>Rotation (${n(x.rotation_score, 0)}/100) &amp; Sentiment (${n(x.sentiment_score, 0)}/100)</h3>
+        <table>
+          <tr><td>Sector Phase</td><td class="r">${esc(rt.sector_label || "–")} · ${vrPill(rt.sector_quadrant)}</td></tr>
+          <tr><td>Stock vs Sector</td><td class="r">${vrPill(rt.stock_quadrant)} (RS-R ${rt.rs_ratio == null ? "–" : n(rt.rs_ratio, 1)}, Mom ${rt.rs_momentum == null ? "–" : n(rt.rs_momentum, 1)})</td></tr>
+          <tr><td>Analyst Consensus</td><td class="r">${esc(sn.analyst_rec || "–")} ${sn.analyst_count ? `(${sn.analyst_count})` : ""}</td></tr>
+          <tr><td>Analyst Target (Upside)</td><td class="r">${sn.analyst_target ? inr(sn.analyst_target) : "–"} ${sn.upside_pct != null ? `(${sn.upside_pct > 0 ? "+" : ""}${n(sn.upside_pct, 1)}%)` : ""}</td></tr>
+        </table>
+        <h4 style="margin-top:10px">Bear / Downfall Risk (${n(x.bear_score, 0)}/100 · ${esc(x.bear_tag || "–")})</h4>
+        <div class="small mute">${(x.bear_reasons || []).length ? esc(x.bear_reasons.join(" · ")) : "No major breakdown signals."}</div>
+        <h4 style="margin-top:10px">Recent News Headlines</h4>
+        ${heads ? `<ul class="small" style="margin:4px 0 0;padding-left:18px">${heads}</ul>` : `<div class="small mute">News headlines fetched for top 40 Value+Rotation candidates during daily build.</div>`}
+      </div>
+    </div>`;
+  drawChart("vrchart", x.code, true, null);
+}
+
 // ---- ETFs -----------------------------------------------------------------------------------------------------------------
 function renderEtfs() {
   if (!SCAN) return;
@@ -1712,14 +1894,14 @@ function renderPortfolio() {
 (async () => {
   try { META = await J("data/meta.json"); } catch (e) {
     $("#t-scan").innerHTML = `<div class="panel empty">No data yet. Run <code>python main.py --build-site</code> (or wait for the daily GitHub run).</div>`; detectLocal(); return; }
-  const [scan, rot, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
-  SCAN = scan.value || null; ROT = rot.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
+  const [scan, rot, vr, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
+  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
   renderChips(); renderMast();
   $("#foot").innerHTML = `${(META.problems || []).length ? `<b>Data notes:</b> ${esc(META.problems.join(" · "))}<br>` : ""}
     Built ${esc(META.generated_ist || "")}. Prices: Yahoo Finance (end of day). Events: NSE, Yahoo. Built automatically after the NSE close. For information and research, not investment advice.`;
   fillUnivSelects();
   setStyle(STYLE === "short" ? "short" : "swing");
-  renderRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
+  renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
 
   const fromHash = HASH[location.hash.slice(1).toLowerCase()];
   showTab(fromHash || (TABS.includes(store.get("dsa_tab", "scan")) ? store.get("dsa_tab", "scan") : "scan"));
