@@ -30,6 +30,7 @@ from . import journal, portfolio as pf
 from .rotation import build_rotation
 from .value_rotation import build_value_rotation
 from .alpha_desk import build_alpha_desk
+from .global_markets import build_global_markets
 from .scorecard import scorecard
 from .events import EventService
 from .india.market import now_ist
@@ -243,6 +244,11 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
     except Exception as e:
         logger.exception("value_rotation")
         problems.append(f"value + rotation failed: {e}")
+    try:
+        _dump(data_dir / "global_markets.json", build_global_markets(log=log))
+    except Exception as e:
+        logger.exception("global_markets")
+        problems.append(f"global markets failed: {e}")
     if scan["missing"]:
         problems.append(f"no price data for: {', '.join(scan['missing'])}")
     if not any(s.startswith("NSE") for r in scan["stocks"] for s in (r.get("events") or {}).get("sources", [])):

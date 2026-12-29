@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from src.alpha_desk import build_alpha_desk
+from src.global_markets import build_global_markets
 from src.value_rotation import build_value_rotation, score_value
 
 
@@ -87,3 +88,29 @@ def test_build_value_rotation_ranks_and_combines(tmp_path: Path):
     assert ad["stage2_leaders"][0]["code"] == "GOOD"
     assert ad["stage2_leaders"][0]["confluence_score"] > 60
     assert ad["avoid_list"][0]["code"] == "WEAK"
+
+
+def test_build_global_markets_ranks_up_and_down():
+    import numpy as np
+    import pandas as pd
+
+    dates = pd.date_range("2025-11-01", periods=260, freq="B")
+
+    def fake_dl(tickers):
+        out = {}
+        for i, t in enumerate(tickers):
+            if t == "^N225":
+                vals = np.linspace(100, 145, len(dates))
+            elif t == "GC=F":
+                vals = np.linspace(100, 130, len(dates))
+            elif t == "BZ=F":
+                vals = np.linspace(100, 75, len(dates))
+            else:
+                vals = np.linspace(100, 105 + (i % 4), len(dates))
+            out[t] = pd.Series(vals, index=dates)
+        return out
+
+    gm = build_global_markets(downloader=fake_dl)
+    assert gm["going_up"][0]["code"] == "NIKKEI225"
+    assert gm["going_down"][0]["code"] == "BRENT"
+    assert "NIFTY50" in gm["chart_series"]

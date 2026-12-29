@@ -175,7 +175,7 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
   <p class="daysum" id="daysum"></p>
 </div></header>
 <nav id="tabs"><div class="in">
-  <button data-t="alpha" class="on">Alpha Desk</button><button data-t="scan">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="valrot">Value + Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
+  <button data-t="alpha" class="on">Alpha Desk</button><button data-t="global">Global Markets</button><button data-t="scan">Scanner</button><button data-t="rot">Sector Rotation</button><button data-t="valrot">Value + Rotation</button><button data-t="port">₹1 lakh plan</button><button data-t="etf">ETFs</button><button data-t="events">Events</button>
   <button data-t="market">Market</button><button data-t="watch">Watchlist (AI)</button><button data-t="evidence">Evidence</button>
 </div></nav>
 <main>
@@ -200,6 +200,10 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
 <section id="t-alpha">
   <div id="alphadesk"><div class="panel empty">Loading Alpha Desk…</div></div>
   <div id="alphadetail"></div>
+</section>
+
+<section id="t-global" hidden>
+  <div id="globalm"><div class="panel empty">Loading Global Markets…</div></div>
 </section>
 
 <section id="t-scan" hidden>
@@ -261,17 +265,17 @@ async function J(path) { const r = await fetch(path, {cache: "no-cache"}); if (!
 const price = s => { if (s == null) return null; if (typeof s === "number") return s; const m = String(s).replace(/MA\d+/g, " ").match(/(?:₹|Rs\.?)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\s*%)/); return m ? parseFloat(m[1].replace(/,/g, "")) : null; };
 const sigCls = s => s === "Buy" || s === "Strong Buy" ? "buy" : s === "Avoid" || s === "Sell" || s === "Reduce" || s === "Strong Sell" ? "sell" : "hold";
 
-let META = {}, SCAN = null, ROT = null, VALROT = null, ALPHA = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
+let META = {}, SCAN = null, ROT = null, VALROT = null, ALPHA = null, GLOBALM = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
 let STYLE = store.get("dsa_style", "swing"), FILTER = "all", SORT = {key: "swing", dir: -1}, SEL = null, ESEL = null;
 let VRSEL = null, VRFILTER = "all", VRSEC = "all", VRSEARCH = "", VRSORT = {key: "combined_score", dir: -1};
-let ADSEL = null, ADBUCKET = "stage2";
+let ADSEL = null, ADBUCKET = "stage2", GMGROUP = "all", GMSORT = {key: "mom_score", dir: -1};
 let RSEL = null, RSTOCK = null, RQFILTER = "all", RSECQ = "", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
 let RSTQFILTER = "all", RSFILTER = "all", RSTSEARCH = "", RSTSORT = {key: "flow_score", dir: -1}, RSTTRAIL = true;
 const CHARTS = {};
 
 // ---- tabs -------------------------------------------------------------------------------------------------------------
-const TABS = ["alpha", "scan", "rot", "valrot", "port", "etf", "events", "market", "watch", "evidence"];
-const HASH = {alpha: "alpha", "alpha-desk": "alpha", portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", value: "valrot", "value-rotation": "valrot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
+const TABS = ["alpha", "global", "scan", "rot", "valrot", "port", "etf", "events", "market", "watch", "evidence"];
+const HASH = {alpha: "alpha", "alpha-desk": "alpha", global: "global", "global-markets": "global", portfolio: "port", plan: "port", rotation: "rot", "sector-rotation": "rot", value: "valrot", "value-rotation": "valrot", scanner: "scan", etfs: "etf", events: "events", market: "market", watchlist: "watch", evidence: "evidence"};
 function showTab(t) {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.t === t));
   TABS.forEach(k => $("#t-" + k).hidden = k !== t);
@@ -1037,6 +1041,118 @@ function renderRotStockDetail() {
     <div class="grid2">${swingPanel(r.swing)}${eventsPanel(r.events)}</div>
     <div class="grid2">${shortPanel(r.short)}</div>`;
   drawChart("rchart", r.code, true, swingLevels(r.swing));
+}
+
+// ---- Global Markets & Macro Flow ------------------------------------------------------------------------------------------
+function renderGlobalMarkets() {
+  const el = $("#globalm");
+  if (!el) return;
+  if (!GLOBALM || !(GLOBALM.items || []).length) {
+    el.innerHTML = `<div class="panel empty">No Global Markets data yet. Run <code>python main.py --build-site</code> to generate <code>data/global_markets.json</code>.</div>`;
+    return;
+  }
+  const up = GLOBALM.going_up || [], dn = GLOBALM.going_down || [], notes = GLOBALM.macro_notes || [];
+  const all = GLOBALM.items || [];
+  let rows = all.filter(x => GMGROUP === "all" || x.group === GMGROUP);
+  rows.sort((a, b) => {
+    const va = a[GMSORT.key], vb = b[GMSORT.key];
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    return (va - vb) * GMSORT.dir;
+  });
+
+  const gmCard = (x, isUp) => `<div class="panel" style="padding:12px 14px;border-left:4px solid ${isUp ? "#0b8a4a" : "#cc2b22"}">
+    <div class="row" style="justify-content:space-between"><b>${esc(x.label)}</b>${vrPill(x.quadrant)}</div>
+    <div class="small mute">${esc(x.group)} · ${esc(x.trend)}</div>
+    <div style="margin-top:6px;font-size:15px">1M ${pct(x.ret_1m)} · 3M ${pct(x.ret_3m)} · 1Y ${pct(x.ret_1y)}</div>
+  </div>`;
+
+  const th = (k, label) => `<th class="r" style="cursor:pointer" data-gmsort="${k}">${label}${GMSORT.key === k ? (GMSORT.dir > 0 ? " ▲" : " ▼") : ""}</th>`;
+
+  el.innerHTML = `
+    <div class="panel">
+      <div class="top">
+        <div>
+          <h2>Global Markets &amp; Capital Flow</h2>
+          <div class="small mute">Cross-market momentum &amp; JdK RRG flow across <b>India, US, Japan, Europe, Asia, Commodities (Crude, Gold, Silver, Copper), and Forex (DXY, USD/INR, USD/JPY)</b>.</div>
+        </div>
+        <span class="small mute">as of ${esc(GLOBALM.date || "")}</span>
+      </div>
+      ${notes.length ? `<ul class="small" style="margin:10px 0 0;padding-left:18px">${notes.map(x => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    </div>
+    <div class="grid2">
+      <div class="panel"><h3>Top 3 Markets Going Up</h3><div style="display:grid;gap:8px">${up.map(x => gmCard(x, true)).join("")}</div></div>
+      <div class="panel"><h3>Bottom 3 Markets Going Down</h3><div style="display:grid;gap:8px">${dn.map(x => gmCard(x, false)).join("")}</div></div>
+    </div>
+    <div class="panel">
+      <h3>6-Month Normalized Flow (Rebased to 100)</h3>
+      <div class="small mute" style="margin-bottom:6px">
+        <span style="color:#1f5eea">■</span> India (Nifty 50) &nbsp;
+        <span style="color:#0b8a4a">■</span> US (S&amp;P 500) &nbsp;
+        <span style="color:#a35a00">■</span> Japan (Nikkei 225) &nbsp;
+        <span style="color:#d08a12">■</span> Gold &nbsp;
+        <span style="color:#cc2b22">■</span> Brent Crude &nbsp;
+        <span style="color:#7a3ff2">■</span> US Dollar (DXY)
+      </div>
+      <div id="gmchart" class="recchart"></div>
+    </div>
+    <div class="panel">
+      <div class="ask">
+        <div class="seg" id="gmgroup">
+          <button data-g="all" class="${GMGROUP === "all" ? "on" : ""}">All (${all.length})</button>
+          <button data-g="Equities" class="${GMGROUP === "Equities" ? "on" : ""}">Equities</button>
+          <button data-g="Commodities" class="${GMGROUP === "Commodities" ? "on" : ""}">Commodities</button>
+          <button data-g="Forex & Macro" class="${GMGROUP === "Forex & Macro" ? "on" : ""}">Forex &amp; Macro</button>
+        </div>
+      </div>
+      <div class="scroll" style="margin-top:8px">
+        <table>
+          <thead><tr>
+            <th>Market</th><th>Group</th><th class="r">Price</th>${th("ret_1d", "1D")}${th("ret_1w", "1W")}${th("ret_1m", "1M")}${th("ret_3m", "3M")}${th("ret_6m", "6M")}${th("ret_1y", "1Y")}
+            <th>MA50 / MA200</th><th>Flow Quadrant</th>${th("mom_score", "Flow Score")}
+          </tr></thead>
+          <tbody>
+            ${rows.map(x => `<tr>
+              <td><b>${esc(x.label)}</b><div class="small mute">${esc(x.ticker)} · ${esc(x.note || "")}</div></td>
+              <td class="small mute">${esc(x.group)}</td>
+              <td class="r nw">${n(x.price, x.price < 10 ? 4 : 2)}</td>
+              <td class="r">${pct(x.ret_1d, 2)}</td>
+              <td class="r">${pct(x.ret_1w, 1)}</td>
+              <td class="r">${pct(x.ret_1m, 1)}</td>
+              <td class="r">${pct(x.ret_3m, 1)}</td>
+              <td class="r">${pct(x.ret_6m, 1)}</td>
+              <td class="r">${pct(x.ret_1y, 1)}</td>
+              <td class="small">${x.above_ma50 ? "✅ 50" : "⚠️ 50"} · ${x.above_ma200 ? "✅ 200" : "⚠️ 200"}</td>
+              <td>${vrPill(x.quadrant)}</td>
+              <td class="r"><b>${x.mom_score > 0 ? "+" : ""}${n(x.mom_score, 1)}</b></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+
+  el.querySelectorAll("#gmgroup button").forEach(b => b.onclick = () => { GMGROUP = b.dataset.g; renderGlobalMarkets(); });
+  el.querySelectorAll("th[data-gmsort]").forEach(h => h.onclick = () => {
+    const k = h.dataset.gmsort;
+    GMSORT = GMSORT.key === k ? {key: k, dir: -GMSORT.dir} : {key: k, dir: -1};
+    renderGlobalMarkets();
+  });
+
+  const cs = GLOBALM.chart_series || {};
+  if (window.LightweightCharts && $("#gmchart")) {
+    if (CHARTS.gmchart) { try { CHARTS.gmchart.remove(); } catch (e) {} }
+    const c = LightweightCharts.createChart($("#gmchart"), {autoSize: true, layout: {background: {type: "solid", color: "#fff"}, textColor: "#121620"},
+      grid: {vertLines: {color: "#eef1f6"}, horzLines: {color: "#eef1f6"}}, rightPriceScale: {borderColor: "#e3e7ef"}, timeScale: {borderColor: "#e3e7ef"}});
+    CHARTS.gmchart = c;
+    [["NIFTY50", "#1f5eea", "India"], ["SP500", "#0b8a4a", "S&P 500"], ["NIKKEI225", "#a35a00", "Nikkei"], ["GOLD", "#d08a12", "Gold"], ["BRENT", "#cc2b22", "Brent"], ["DXY", "#7a3ff2", "DXY"]].forEach(([k, col, title]) => {
+      if ((cs[k] || []).length) {
+        const s = c.addLineSeries({color: col, lineWidth: 2, title});
+        s.setData(cs[k]);
+      }
+    });
+    c.timeScale().fitContent();
+  }
 }
 
 // ---- Alpha Desk (Single Portal) ------------------------------------------------------------------------------------------
@@ -2037,14 +2153,14 @@ function renderPortfolio() {
 (async () => {
   try { META = await J("data/meta.json"); } catch (e) {
     $("#t-scan").innerHTML = `<div class="panel empty">No data yet. Run <code>python main.py --build-site</code> (or wait for the daily GitHub run).</div>`; detectLocal(); return; }
-  const [scan, rot, vr, al, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/alpha_desk.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
-  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ALPHA = al.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
+  const [scan, rot, vr, al, gm, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/alpha_desk.json"), J("data/global_markets.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
+  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ALPHA = al.value || null; GLOBALM = gm.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
   renderChips(); renderMast();
   $("#foot").innerHTML = `${(META.problems || []).length ? `<b>Data notes:</b> ${esc(META.problems.join(" · "))}<br>` : ""}
     Built ${esc(META.generated_ist || "")}. Prices: Yahoo Finance (end of day). Events: NSE, Yahoo. Built automatically after the NSE close. For information and research, not investment advice.`;
   fillUnivSelects();
   setStyle(STYLE === "short" ? "short" : "swing");
-  renderAlphaDesk(); renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
+  renderAlphaDesk(); renderGlobalMarkets(); renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
 
   const fromHash = HASH[location.hash.slice(1).toLowerCase()];
   showTab(fromHash || (TABS.includes(store.get("dsa_tab", "alpha")) ? store.get("dsa_tab", "alpha") : "alpha"));
