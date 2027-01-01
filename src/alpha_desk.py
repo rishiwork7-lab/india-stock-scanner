@@ -43,10 +43,18 @@ def _tech_from_prices(df: Optional[pd.DataFrame]) -> Dict:
         return {}
     c = df["close"].astype(float)
     h = df["high"].astype(float)
+    v = df["volume"].astype(float) if "volume" in df.columns else None
     px = float(c.iloc[-1])
     ma50 = float(c.tail(50).mean())
     ma200 = float(c.tail(200).mean()) if len(c) >= 200 else None
     high_52w = float(h.tail(252).max()) if len(h) >= 60 else float(h.max())
+    high_20 = float(h.iloc[-21:-1].max()) if len(h) >= 21 else None
+    high_50 = float(h.iloc[-51:-1].max()) if len(h) >= 51 else None
+    vol_surge = None
+    if v is not None and len(v) >= 21:
+        avg20 = float(v.iloc[-21:-1].mean())
+        if avg20 > 0:
+            vol_surge = round(float(v.iloc[-1]) / avg20, 2)
     dist_52w = round((px / high_52w - 1.0) * 100.0, 1) if high_52w > 0 else None
     return {
         "ma50": round(ma50, 2),
@@ -55,6 +63,9 @@ def _tech_from_prices(df: Optional[pd.DataFrame]) -> Dict:
         "above_ma200": (px > ma200) if ma200 is not None else None,
         "golden_cross": (ma50 > ma200) if ma200 is not None else None,
         "dist_52w_pct": dist_52w,
+        "brk_20d": (px > high_20) if high_20 is not None else False,
+        "brk_50d": (px > high_50) if high_50 is not None else False,
+        "vol_surge": vol_surge,
     }
 
 
@@ -156,6 +167,24 @@ def build_alpha_desk(
         atr_stop = round(px - 2.2 * atr14, 2) if (px > 0 and atr14 is not None) else None
         sw_stop = _f(sw.get("stop"))
         init_stop = max([v for v in (atr_stop, sw_stop) if v is not None], default=None)
+        if init_stop is None and px > 0:
+            init_stop = round(px * 0.92, 2)
+        entry_px = _f(sw.get("entry")) or px
+        risk_val = max(0.01, entry_px - init_stop) if init_stop else entry_px * 0.08
+        risk_pct = round((risk_val / entry_px) * 100.0, 1) if entry_px > 0 else None
+        t1 = _f(sw.get("target1")) or round(entry_px + 2.0 * risk_val, 2)
+        t2 = _f(sw.get("target2")) or round(entry_px + 3.5 * risk_val, 2)
+        # Velocity score for 10%+ monthly / max-return radars
+        atr_p = _f(sw.get("atr_pct")) or 0.0
+        ud_v = _f(sw.get("ud_volume_ratio")) or 0.0
+        sec_q = (item.get("rotation") or {}).get("sector_quadrant") or ""
+        vel_bonus = (
+            (10.0 if tech.get("brk_50d") else 6.0 if tech.get("brk_20d") else 0.0)
+            + (6.0 if atr_p >= 3.5 else 3.0 if atr_p >= 2.8 else 0.0)
+            + (5.0 if ud_v >= 1.3 else 2.0 if ud_v >= 1.1 else 0.0)
+            + (5.0 if sec_q in ("Leading", "Improving") else 0.0)
+        )
+        velocity_score = round(min(100.0, confluence * 0.78 + vel_bonus), 1)
 
         entry_obj = {
             **item,
@@ -163,14 +192,18 @@ def build_alpha_desk(
             "dna_total": len(checks),
             "dna_checks": checks,
             "confluence_score": confluence,
+            "velocity_score": velocity_score,
             "tech": tech,
             "atr_pct": _round(sw.get("atr_pct"), 2),
             "ud_volume_ratio": _round(sw.get("ud_volume_ratio"), 2),
             "ride_plan": {
-                "entry": _round(sw.get("entry") or px),
+                "entry": _round(entry_px),
                 "initial_stop": _round(init_stop),
+                "risk_pct": risk_pct,
                 "ride_trail_ma50": _round(tech.get("ma50")),
-                "target1": _round(sw.get("target1")),
+                "target1": _round(t1),
+                "target2": _round(t2),
+                "rr_ratio": round((t1 - entry_px) / risk_val, 1) if risk_val > 0 else None,
                 "setup": sw.get("setup_text") or sw.get("setup"),
             },
         }
@@ -191,6 +224,42 @@ def build_alpha_desk(
 
     stage2_leaders.sort(key=lambda x: (x["confluence_score"], x["dna_passed"]), reverse=True)
     turnarounds.sort(key=lambda x: (x["confluence_score"], x["value_score"]), reverse=True)
+
+    # Radar 1: 10%+ Upcoming Month Radar (High-beta Stage-2 + Sector tailwind + Accumulation/Breakout)
+    ten_pct_radar = [
+        x for x in stage2_leaders
+        if (x.get("atr_pct") or 0) >= 2.8
+        and (x.get("ud_volume_ratio") or 0) >= 1.1
+        and ((x.get("rotation") or {}).get("sector_quadrant") in ("Improving", "Leading"))
+        and ((x.get("dna_passed") or 0) >= 6 or (x.get("tech") or {}).get("brk_20d") or (x.get("tech") or {}).get("brk_50d"))
+    ]
+    ten_pct_radar.sort(key=lambda x: (x["velocity_score"], x["confluence_score"]), reverse=True)
+    if len(ten_pct_radar) < 10:
+        seen_10 = {x["code"] for x in ten_pct_radar}
+        for x in sorted(stage2_leaders, key=lambda r: r["velocity_score"], reverse=True):
+            if x["code"] not in seen_10 and (x.get("atr_pct") or 0) >= 2.5:
+                ten_pct_radar.append(x)
+                seen_10.add(x["code"])
+            if len(ten_pct_radar) >= 15:
+                break
+
+    # Radar 2: Best 5 Max-Return Entries (top 5 diversified, max 2 per sector, event-safe)
+    best_five: List[Dict] = []
+    b5_sec: Dict[str, int] = {}
+    for x in ten_pct_radar + stage2_leaders:
+        if len(best_five) >= 5:
+            break
+        code = x["code"]
+        if any(b["code"] == code for b in best_five):
+            continue
+        s = scan_by_code.get(code) or {}
+        if (s.get("events") or {}).get("results_blocked"):
+            continue
+        sk = ((x.get("rotation") or {}).get("sector_label")) or x.get("industry") or code
+        if b5_sec.get(sk, 0) >= 2:
+            continue
+        b5_sec[sk] = b5_sec.get(sk, 0) + 1
+        best_five.append(x)
 
     top_sectors = [
         {
@@ -214,10 +283,14 @@ def build_alpha_desk(
         "summary": {
             "stage2_count": len(stage2_leaders),
             "high_dna_count": sum(1 for x in stage2_leaders if x["dna_passed"] >= 7),
+            "ten_pct_radar_count": len(ten_pct_radar),
+            "best_five_count": len(best_five),
             "turnaround_count": len(turnarounds),
             "bear_avoid_count": value_rotation.get("bear_risk_count") or len(avoid_list),
         },
         "top_sectors": top_sectors,
+        "best_five": best_five,
+        "ten_pct_radar": ten_pct_radar[:25],
         "stage2_leaders": stage2_leaders[:40],
         "turnarounds": turnarounds[:20],
         "avoid_list": avoid_list,

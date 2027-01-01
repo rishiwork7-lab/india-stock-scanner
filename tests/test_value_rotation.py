@@ -89,6 +89,9 @@ def test_build_value_rotation_ranks_and_combines(tmp_path: Path):
     ad = build_alpha_desk(scan, rotation, out)
     assert ad["stage2_leaders"][0]["code"] == "GOOD"
     assert ad["stage2_leaders"][0]["confluence_score"] > 60
+    assert ad["best_five"][0]["code"] == "GOOD"
+    assert ad["ten_pct_radar"][0]["code"] == "GOOD"
+    assert ad["best_five"][0]["ride_plan"]["target2"] > ad["best_five"][0]["ride_plan"]["target1"]
     assert ad["avoid_list"][0]["code"] == "WEAK"
 
 
