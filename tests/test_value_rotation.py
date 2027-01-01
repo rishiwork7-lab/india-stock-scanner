@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
 
+from src.allocator import build_monthly_allocator
 from src.alpha_desk import build_alpha_desk
 from src.global_markets import build_global_markets
+from src.portfolio import BY_ID, plan as pf_plan
 from src.value_rotation import build_value_rotation, score_value
 
 
@@ -114,3 +116,31 @@ def test_build_global_markets_ranks_up_and_down():
     assert gm["going_up"][0]["code"] == "NIKKEI225"
     assert gm["going_down"][0]["code"] == "BRENT"
     assert "NIFTY50" in gm["chart_series"]
+
+
+def test_monthly_allocator_and_c6_plan():
+    scan = {
+        "date": "2027-01-01",
+        "etfs": [{"code": "GOLDBEES", "name": "Gold BeES", "price": 60.0, "tracks": "Gold"}],
+        "stocks": [
+            {"code": "LEAD1", "name": "Leader 1", "industry": "Capital Goods", "price": 100.0, "ret_1m": 8.0, "ret_3m": 20.0, "ret_1y": 55.0,
+             "traded_value_cr": 40.0, "swing": {"signal": "Buy", "score": 80, "atr14": 3.5, "atr_pct": 3.5, "ud_volume_ratio": 1.4, "stop": 92.0}},
+        ],
+        "alpha_desk": {
+            "regime": {"state": "Bullish"},
+            "stage2_leaders": [
+                {"code": "LEAD1", "name": "Leader 1", "industry": "Capital Goods", "price": 100.0, "dna_passed": 8, "dna_total": 9,
+                 "value_score": 70.0, "rotation_score": 90.0, "sentiment_score": 65.0, "sentiment_label": "Bullish",
+                 "confluence_score": 82.0, "bear_score": 15.0, "rotation": {"sector_label": "Capital Goods", "sector_quadrant": "Leading"},
+                 "ride_plan": {"entry": 100.0, "initial_stop": 92.3, "ride_trail_ma50": 95.0}},
+            ],
+        },
+    }
+    rot = {"regime": {"state": "Bullish"}, "sectors": []}
+    al = build_monthly_allocator(scan, rot, {"date": "2027-01-01", "top_sectors": [], "stage2_leaders": scan["alpha_desk"]["stage2_leaders"]}, None)
+    assert al["mode"] == "Aggressive Growth (Risk-On)"
+    assert al["weights"]["equity_pct"] == 90.0
+    assert al["allocations"][0]["code"] == "LEAD1"
+    p = pf_plan(scan, 100_000.0, BY_ID["C6"])
+    codes = [h["code"] for h in p["holdings"]]
+    assert "GOLDBEES" in codes and "LEAD1" in codes

@@ -31,6 +31,7 @@ from .rotation import build_rotation
 from .value_rotation import build_value_rotation
 from .alpha_desk import build_alpha_desk
 from .global_markets import build_global_markets
+from .allocator import build_monthly_allocator
 from .scorecard import scorecard
 from .events import EventService
 from .india.market import now_ist
@@ -237,18 +238,29 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
                         "sectors": [{k: s[k] for k in ("key", "label", "code", "quadrant", "flow_state", "flow_score", "rank", "rotation_score", "above_ma200")}
                                     for s in rotation["sectors"]]}
     _dump(data_dir / "rotation.json", rotation)
+    alpha_desk = None
     try:
         val_rot = build_value_rotation(scan, rotation, base / "cache", search=app.search, log=log)
         _dump(data_dir / "value_rotation.json", val_rot)
-        _dump(data_dir / "alpha_desk.json", build_alpha_desk(scan, rotation, val_rot, prices))
+        alpha_desk = build_alpha_desk(scan, rotation, val_rot, prices)
+        _dump(data_dir / "alpha_desk.json", alpha_desk)
+        scan["alpha_desk"] = {"regime": alpha_desk.get("regime"), "stage2_leaders": alpha_desk.get("stage2_leaders", [])}
     except Exception as e:
         logger.exception("value_rotation")
         problems.append(f"value + rotation failed: {e}")
+    global_markets = None
     try:
-        _dump(data_dir / "global_markets.json", build_global_markets(log=log))
+        global_markets = build_global_markets(log=log)
+        _dump(data_dir / "global_markets.json", global_markets)
     except Exception as e:
         logger.exception("global_markets")
         problems.append(f"global markets failed: {e}")
+    if alpha_desk is not None:
+        try:
+            _dump(data_dir / "allocator.json", build_monthly_allocator(scan, rotation, alpha_desk, global_markets, capital=cfg.capital))
+        except Exception as e:
+            logger.exception("allocator")
+            problems.append(f"monthly allocator failed: {e}")
     if scan["missing"]:
         problems.append(f"no price data for: {', '.join(scan['missing'])}")
     if not any(s.startswith("NSE") for r in scan["stocks"] for s in (r.get("events") or {}).get("sources", [])):

@@ -51,6 +51,7 @@ SPECS: List[Spec] = [
     Spec("C3", "Calmer stocks", "Among stocks that pass, the calmest (lowest daily range) win, not the strongest", picks="calm"),
     Spec("C4", "Six stocks", "6 stocks at 8.3% each instead of 3 at 16.7%", slots=6),
     Spec("C5", "Rotation stocks", "4 stocks from Leading/Improving sectors; holds cash in Bearish market", slots=4, picks="sector_stock"),
+    Spec("C6", "Alpha Allocator", "6 concentrated Alpha Desk + Value + Rotation leaders (max 2/sector); shifts to Gold/Cash in Bearish market", core=0.0, gold=0.10, slots=6, picks="alpha_allocator"),
 ]
 BY_ID = {s.id: s for s in SPECS}
 P1 = BY_ID["P1"]
@@ -168,6 +169,68 @@ def targets(scan: Dict, keep: Optional[List[str]] = None, spec: Spec = P1) -> Li
                         "industry": r.get("industry"), "momentum": momentum_12_1(r), "ret_1y": r.get("ret_1y"),
                         "stop": sw.get("stop"), "atr_pct": sw.get("atr_pct"), "next_results": (r.get("events") or {}).get("next_results")})
         return out
+    if spec.picks == "alpha_allocator":
+        ad = scan.get("alpha_desk") or {}
+        rot = scan.get("rotation") or {}
+        reg_state = (ad.get("regime") or rot.get("regime") or {}).get("state") or "Sideways"
+        stock_map = {r["code"]: r for r in scan.get("stocks", [])}
+        if reg_state == "Bearish":
+            for h in out:
+                if h["code"] == "GOLDBEES":
+                    h["weight"] = 0.30
+                    h["why"] = "Bearish regime: Gold cushion raised to 30% while equity is capped at 2 defensive slots."
+            max_slots, slot_w = 2, 0.15
+        elif reg_state == "Bullish":
+            max_slots, slot_w = spec.slots, spec.slot_weight
+        else:
+            for h in out:
+                if h["code"] == "GOLDBEES":
+                    h["weight"] = 0.18
+                    h["why"] = "Sideways regime: Gold cushion set to 18% with 10% cash reserve."
+            max_slots, slot_w = spec.slots, 0.12
+
+        picks = []
+        for item in ad.get("stage2_leaders") or []:
+            r = stock_map.get(item["code"])
+            if not r or r.get("stale") or not r.get("price"):
+                continue
+            sess = _results_in(r)
+            if (sess is not None and sess <= RESULTS_BLOCK) or (item.get("bear_score") or 0) >= 45 or (item.get("value_score") or 0) < 40:
+                continue
+            picks.append((r, item))
+        if not picks:
+            for c in candidates(scan, "momentum"):
+                picks.append((c, {"dna_passed": None, "dna_total": 9, "value_score": 0, "rotation": {"sector_label": c.get("industry"), "sector_quadrant": "Momentum"}, "sentiment_label": "Neutral"}))
+
+        top = {r["code"] for r, _ in picks[:max(KEEP_RANK, max_slots * 2)]}
+        chosen = [(r, item) for r, item in picks if r["code"] in set(keep or []) and r["code"] in top][:max_slots]
+        sec_counts: Dict[str, int] = {}
+        for r, item in chosen:
+            sk = (item.get("rotation") or {}).get("sector_label") or r.get("industry") or r["code"]
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+        for r, item in picks:
+            if len(chosen) >= max_slots:
+                break
+            if any(x[0]["code"] == r["code"] for x in chosen):
+                continue
+            sk = (item.get("rotation") or {}).get("sector_label") or r.get("industry") or r["code"]
+            if sec_counts.get(sk, 0) >= 2:
+                continue
+            chosen.append((r, item))
+            sec_counts[sk] = sec_counts.get(sk, 0) + 1
+
+        for r, item in chosen:
+            sw = r.get("swing") or {}
+            rt = item.get("rotation") or {}
+            dna_str = f"{item['dna_passed']}/{item.get('dna_total', 9)} DNA" if item.get("dna_passed") is not None else "Momentum fallback"
+            out.append({
+                "code": r["code"], "name": r["name"], "kind": "stock", "role": "Stock", "weight": slot_w, "price": r["price"],
+                "why": f"Alpha Allocator ({dna_str} · {rt.get('sector_label', r.get('industry'))} {rt.get('sector_quadrant', '')} · Val {item.get('value_score', 0):.0f} · {item.get('sentiment_label', 'Neutral')}).",
+                "industry": r.get("industry"), "momentum": momentum_12_1(r), "ret_1y": r.get("ret_1y"),
+                "stop": (item.get("ride_plan") or {}).get("initial_stop") or sw.get("stop"), "atr_pct": sw.get("atr_pct"),
+                "next_results": (r.get("events") or {}).get("next_results"),
+            })
+        return out
     cands = candidates(scan, spec.picks)
     top = {c["code"] for c in cands[:max(KEEP_RANK, spec.slots * 2)]}
     chosen = [c for c in cands if c["code"] in set(keep or []) and c["code"] in top][:spec.slots]
@@ -200,6 +263,8 @@ def plan(scan: Dict, capital: float = CAPITAL, spec: Spec = P1) -> Dict:
         n = sum(1 for s in scan.get("sectors", []) if s.get("above_ma200"))
     elif spec.picks == "sector_stock":
         n = len((scan.get("rotation") or {}).get("top_picks") or [])
+    elif spec.picks == "alpha_allocator":
+        n = len((scan.get("alpha_desk") or {}).get("stage2_leaders") or [])
     else:
         n = len(candidates(scan, spec.picks))
     return {"date": scan.get("date"), "capital": capital, "spec": asdict(spec), "holdings": rows, "invested": round(spent, 2),
@@ -433,6 +498,8 @@ def why_dropped(scan: Dict, code: str, spec: Spec = P1) -> str:
                         "industry": r.get("industry"), "momentum": momentum_12_1(r), "ret_1y": r.get("ret_1y"),
                         "stop": sw.get("stop"), "atr_pct": sw.get("atr_pct"), "next_results": (r.get("events") or {}).get("next_results")})
         return out
+    if spec.picks == "alpha_allocator":
+        return "Replaced by a higher-confluence Alpha Desk leader or sector/regime cap"
     cands = candidates(scan, spec.picks)
     same = [c for c in cands if c.get("industry") == r.get("industry")]
     if same and same[0]["code"] != code:

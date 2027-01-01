@@ -198,6 +198,7 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
 </section>
 
 <section id="t-alpha">
+  <div id="alphaalloc"></div>
   <div id="alphadesk"><div class="panel empty">Loading Alpha Desk…</div></div>
   <div id="alphadetail"></div>
 </section>
@@ -265,10 +266,10 @@ async function J(path) { const r = await fetch(path, {cache: "no-cache"}); if (!
 const price = s => { if (s == null) return null; if (typeof s === "number") return s; const m = String(s).replace(/MA\d+/g, " ").match(/(?:₹|Rs\.?)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?)(?!\s*%)/); return m ? parseFloat(m[1].replace(/,/g, "")) : null; };
 const sigCls = s => s === "Buy" || s === "Strong Buy" ? "buy" : s === "Avoid" || s === "Sell" || s === "Reduce" || s === "Strong Sell" ? "sell" : "hold";
 
-let META = {}, SCAN = null, ROT = null, VALROT = null, ALPHA = null, GLOBALM = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
+let META = {}, SCAN = null, ROT = null, VALROT = null, ALPHA = null, GLOBALM = null, ALLOC = null, ANALYSIS = {}, EVID = {}, BT = {}, MARKET = null, PORT = null, SUGG = null, SGP = null, SCORE = null, SCH = store.get("dsa_sch", "20");
 let STYLE = store.get("dsa_style", "swing"), FILTER = "all", SORT = {key: "swing", dir: -1}, SEL = null, ESEL = null;
 let VRSEL = null, VRFILTER = "all", VRSEC = "all", VRSEARCH = "", VRSORT = {key: "combined_score", dir: -1};
-let ADSEL = null, ADBUCKET = "stage2", GMGROUP = "all", GMSORT = {key: "mom_score", dir: -1};
+let ADSEL = null, ADBUCKET = "stage2", GMGROUP = "all", GMSORT = {key: "mom_score", dir: -1}, ADCAP = Number(store.get("dsa_cap", "100000")) || 100000;
 let RSEL = null, RSTOCK = null, RQFILTER = "all", RSECQ = "", RSORT = {key: "flow_score", dir: -1}, RTRAIL = true;
 let RSTQFILTER = "all", RSFILTER = "all", RSTSEARCH = "", RSTSORT = {key: "flow_score", dir: -1}, RSTTRAIL = true;
 const CHARTS = {};
@@ -1041,6 +1042,73 @@ function renderRotStockDetail() {
     <div class="grid2">${swingPanel(r.swing)}${eventsPanel(r.events)}</div>
     <div class="grid2">${shortPanel(r.short)}</div>`;
   drawChart("rchart", r.code, true, swingLevels(r.swing));
+}
+
+// ---- Monthly Capital Allocator ------------------------------------------------------------------------------------------
+function renderMonthlyAllocator() {
+  const el = $("#alphaalloc");
+  if (!el) return;
+  if (!ALLOC || !(ALLOC.allocations || []).length) { el.innerHTML = ""; return; }
+  const w = ALLOC.weights || {}, cap = Math.max(10000, ADCAP || 100000);
+  const rows = (ALLOC.allocations || []).map(a => {
+    const qty = a.price > 0 ? Math.floor((cap * (a.weight_pct / 100)) / a.price) : 0;
+    const amt = qty * (a.price || 0);
+    return { ...a, qty, amt };
+  });
+  const invested = rows.reduce((s, r) => s + r.amt, 0);
+  const cashLeft = Math.max(0, cap - invested);
+  const topGm = (ALLOC.top_global_markets || []).map(g => `<span class="pill buy" style="margin:2px 4px 2px 0">${esc(g.label)} (${pct(g.ret_3m, 1)} 3M)</span>`).join("");
+  const condRows = (ALLOC.conditions || []).map(c =>
+    `<tr><td><b>${esc(c.gate)}</b></td><td class="small mute">${esc(c.rule)}</td><td class="r">${esc(c.value)}</td><td class="r">${vrPill(c.status === "PASS" ? "Leading" : c.status === "WARN" ? "Hold" : "Avoid")}</td></tr>`
+  ).join("");
+
+  el.innerHTML = `
+    <div class="panel" style="border-left:4px solid var(--indigo)">
+      <div class="top">
+        <div>
+          <h2>This Month's Capital Allocator (C6 · ${esc(ALLOC.mode || "")})</h2>
+          <div class="small mute">Where money should flow right now for the upcoming month—combining <b>Global Macro</b> + <b>India Regime</b> + <b>Sector Rotation</b> + <b>9-Point Alpha DNA</b>. Tracked live as challenger <b>C6</b> on the ₹1 lakh plan tab.</div>
+        </div>
+        <div class="tiles">
+          ${tile("Growth Stocks", n(w.equity_pct, 0) + "%", `${w.max_slots || 6} × ${n(w.slot_weight_pct, 0)}%`)}
+          ${tile("Gold Cushion", n(w.gold_pct, 0) + "%", "GOLDBEES")}
+          ${tile("Cash Reserve", n(w.cash_pct, 0) + "%", `₹${n(cashLeft, 0)} unallocated`)}
+        </div>
+      </div>
+      ${topGm ? `<div style="margin-top:8px"><span class="small mute"><b>Fastest Global Markets:</b> </span>${topGm}</div>` : ""}
+      <div class="ask" style="margin-top:10px">
+        <label class="small"><b>Your Capital (₹):</b> <input type="number" id="adcap" value="${cap}" min="10000" step="10000" style="width:130px;padding:4px 8px"></label>
+        <span class="small mute">Invested: <b>${inr(invested)}</b> · Cash: <b>${inr(cashLeft)}</b> · as of ${esc(ALLOC.date || "")}</span>
+      </div>
+      <div class="scroll" style="margin-top:8px">
+        <table class="clickrow">
+          <thead><tr><th>Asset</th><th>Role / Sector</th><th class="r">Weight</th><th class="r">Price</th><th class="r">Qty</th><th class="r">Amount</th><th class="r">Entry / Stop</th><th class="r">50-DMA Trail</th><th>Why Now</th></tr></thead>
+          <tbody>
+            ${rows.map(r => `<tr ${r.kind === "stock" ? `data-alcode="${esc(r.code)}"` : ""}>
+              <td><span class="tk">${esc(r.code)}</span><div class="small mute">${esc(r.name || "")}</div></td>
+              <td class="small">${esc(r.role)}<div class="mute">${esc(r.industry || "")}</div></td>
+              <td class="r"><b>${n(r.weight_pct, 1)}%</b></td>
+              <td class="r nw">${inr(r.price)}</td>
+              <td class="r"><b>${r.qty}</b></td>
+              <td class="r nw">${inr(r.amt)}</td>
+              <td class="r nw">${r.entry ? inr(r.entry) : "–"}<div class="small mute">${r.initial_stop ? inr(r.initial_stop) : ""}</div></td>
+              <td class="r nw">${r.ride_trail_ma50 ? inr(r.ride_trail_ma50) : "–"}</td>
+              <td class="small">${esc(r.why || "")}</td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>
+      <details style="margin-top:10px"><summary class="small" style="cursor:pointer"><b>Condition Specifications (7 Gates)</b> — click to inspect live macro &amp; stock rules</summary>
+        <div class="scroll" style="margin-top:6px"><table><thead><tr><th>Gate</th><th>Rule</th><th class="r">Current</th><th class="r">Status</th></tr></thead><tbody>${condRows}</tbody></table></div>
+      </details>
+    </div>`;
+
+  const capEl = $("#adcap");
+  if (capEl) capEl.onchange = () => { ADCAP = Math.max(10000, Number(capEl.value) || 100000); store.set("dsa_cap", String(ADCAP)); renderMonthlyAllocator(); };
+  el.querySelectorAll("tbody tr[data-alcode]").forEach(tr => tr.onclick = () => {
+    ADSEL = tr.dataset.alcode; renderAlphaDesk(); renderAlphaDetail();
+    const d = $("#alphadetail"); if (d) d.scrollIntoView({behavior: "smooth", block: "nearest"});
+  });
 }
 
 // ---- Global Markets & Macro Flow ------------------------------------------------------------------------------------------
@@ -2131,6 +2199,7 @@ function renderPortfolio() {
     ${RU.cushion.weight > 0 ? `<li><b>${n(RU.cushion.weight * 100, 0)}% ${esc(RU.cushion.code)}</b>: gold, a cushion for bad months.</li>` : ""}
     ${RU.picks === "sector_etf" ? `<li><b>${RU.stock_slots} × ${n(RU.stock_weight_pct, 1)}% in sector ETFs</b>: the strongest in the ETFs tab's sector ranking (average of 3- and 6-month return) that are above their 200-day average.</li>`
     : RU.picks === "sector_stock" ? `<li><b>${RU.stock_slots} × ${n(RU.stock_weight_pct, 1)}% in rotating sector stocks</b>: top Nifty 500 stocks from the Leading/Improving sectors (max 2 per sector) that pass liquidity, ATR, and results checks; holds cash when the market regime is Bearish.</li>`
+    : RU.picks === "alpha_allocator" ? `<li><b>Alpha Allocator (C6)</b>: 6 concentrated Stage-2 leaders (max 2 per sector) from Alpha Desk (≥6/9 DNA, Value ≥40, Bear Risk &lt;45, no results in 5 sessions) paired with GOLDBEES (10% Bullish, 18% Sideways, 30% Bearish with 2 equity slots + 40% cash).</li>`
     : `<li><b>${RU.stock_slots} × ${n(RU.stock_weight_pct, 1)}% in Nifty 500 stocks</b> that pass every check: swing signal Buy (never Avoid), at least ₹${n(RU.min_traded_value_cr, 0)} crore traded a day,
       no results in the next ${RU.results_block_sessions} sessions, a daily range under ${n(RU.max_atr_pct, 0)}% of the price, at most one stock per industry. ${RU.picks === "calm" ? "The calmest (smallest daily range) win." : "The strongest 12-month gainers (leaving out the last month) win."}</li>`}
     <li><b>Monthly check:</b> a stock you hold stays while it is still among the ${RU.keep_rank} best that pass; otherwise it is sold and replaced. Everything is reset to these shares.</li>
@@ -2153,14 +2222,14 @@ function renderPortfolio() {
 (async () => {
   try { META = await J("data/meta.json"); } catch (e) {
     $("#t-scan").innerHTML = `<div class="panel empty">No data yet. Run <code>python main.py --build-site</code> (or wait for the daily GitHub run).</div>`; detectLocal(); return; }
-  const [scan, rot, vr, al, gm, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/alpha_desk.json"), J("data/global_markets.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
-  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ALPHA = al.value || null; GLOBALM = gm.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
+  const [scan, rot, vr, al, gm, alc, an, ev, bt, mk, pf, sc, sg] = await Promise.allSettled([J("data/scan.json"), J("data/rotation.json"), J("data/value_rotation.json"), J("data/alpha_desk.json"), J("data/global_markets.json"), J("data/allocator.json"), J("data/analysis.json"), J("data/evidence.json"), J("data/backtest.json"), J("data/market.json"), J("data/portfolio.json"), J("data/scorecard.json"), J("data/suggestions.json")]);
+  SCAN = scan.value || null; ROT = rot.value || null; VALROT = vr.value || null; ALPHA = al.value || null; GLOBALM = gm.value || null; ALLOC = alc.value || null; ANALYSIS = an.value || {}; EVID = ev.value || {}; BT = bt.value || {}; MARKET = mk.value || null; PORT = pf.value || null; SCORE = sc.value || null; SUGG = sg.value || null;
   renderChips(); renderMast();
   $("#foot").innerHTML = `${(META.problems || []).length ? `<b>Data notes:</b> ${esc(META.problems.join(" · "))}<br>` : ""}
     Built ${esc(META.generated_ist || "")}. Prices: Yahoo Finance (end of day). Events: NSE, Yahoo. Built automatically after the NSE close. For information and research, not investment advice.`;
   fillUnivSelects();
   setStyle(STYLE === "short" ? "short" : "swing");
-  renderAlphaDesk(); renderGlobalMarkets(); renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
+  renderMonthlyAllocator(); renderAlphaDesk(); renderGlobalMarkets(); renderRotation(); renderValueRotation(); renderEtfs(); renderEvents(); renderMarket(MARKET); renderWatch(); renderEvidence(); renderPortfolio();
 
   const fromHash = HASH[location.hash.slice(1).toLowerCase()];
   showTab(fromHash || (TABS.includes(store.get("dsa_tab", "alpha")) ? store.get("dsa_tab", "alpha") : "alpha"));
