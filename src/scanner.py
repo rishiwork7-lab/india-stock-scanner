@@ -167,7 +167,8 @@ def run_scan(members: List[Dict], prices: Dict[str, pd.DataFrame], today: date, 
             logger.warning("%s: ETF scan failed: %s", e.symbol, ex)
             missing.append(e.symbol)
     stocks.sort(key=lambda r: (r["swing"].get("score") or 0), reverse=True)
-    latest = max((r["data_date"] for r in stocks + etfs), default=None)
+    stock_dates = sorted(r["data_date"] for r in stocks if r.get("data_date"))
+    latest = stock_dates[len(stock_dates) // 2] if stock_dates else max((r["data_date"] for r in stocks + etfs), default=None)
     for r in stocks + etfs:
         r["stale"] = latest is not None and r["data_date"] < latest
     calendar_rows = []

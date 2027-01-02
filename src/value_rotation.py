@@ -527,7 +527,8 @@ def build_value_rotation(
         q = _rel_quad(avg3 - univ_r3, avg1 - univ_r1)
         ind_fallback[ind] = {"label": ind, "quadrant": q, "flow_score": round((avg1 - univ_r1) / 5.0, 2), "ret_1m": avg1, "ret_3m": avg3}
 
-    codes = [s["code"] for s in stocks if not s.get("stale")]
+    fresh_codes = [s["code"] for s in stocks if not s.get("stale")]
+    codes = fresh_codes if len(fresh_codes) >= max(1, len(stocks) // 2) else [s["code"] for s in stocks]
     funda_map = load_or_fetch_fundamentals(codes, Path(cache_dir), as_of, fetcher=fetcher, log=log)
 
     prelim: List[Dict] = []

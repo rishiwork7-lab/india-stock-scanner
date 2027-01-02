@@ -142,9 +142,13 @@ def build_alpha_desk(
     turnarounds: List[Dict] = []
     intel_map: Dict[str, Dict] = {}
 
+    stocks_list = scan.get("stocks") or []
+    fresh_count = sum(1 for s in stocks_list if not s.get("stale"))
+    enforce_fresh = fresh_count >= max(1, len(stocks_list) // 2)
+
     for code, item in vr_by_code.items():
         s = scan_by_code.get(code)
-        if not s or s.get("stale"):
+        if not s or (enforce_fresh and s.get("stale")):
             continue
         sw = s.get("swing") or {}
         df_px = prices.get(code)
