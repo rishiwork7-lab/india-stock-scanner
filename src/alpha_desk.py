@@ -131,9 +131,9 @@ def build_alpha_desk(
     scan_by_code = {s["code"]: s for s in (scan.get("stocks") or [])}
     prices = prices or {}
 
-    # Combine items and bear_items by code so every scored stock is available
+    # Combine all scored stocks so every stock in Scanner gets Fair Value, Volume Profile, Sweeps & Strategy
     vr_by_code: Dict[str, Dict] = {}
-    for x in (value_rotation.get("items") or []) + (value_rotation.get("bear_items") or []):
+    for x in (value_rotation.get("all_items") or value_rotation.get("items") or []) + (value_rotation.get("bear_items") or []):
         if x["code"] not in vr_by_code:
             vr_by_code[x["code"]] = x
 

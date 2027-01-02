@@ -4,6 +4,7 @@ name: Daily scanner website
 # it with GitHub Pages. One-time setup: repository Settings -> Pages -> Source: "GitHub Actions".
 on:
   schedule:
+    - cron: '30 6 * * 1-5'     # 06:30 UTC = 12:00 IST, Mon-Fri (midday refresh)
     - cron: '0 13 * * 1-5'     # 13:00 UTC = 18:30 IST, Mon-Fri (after NSE publishes the day's files)
   workflow_dispatch:           # "Run workflow" button on the Actions tab: rebuild now
   push:

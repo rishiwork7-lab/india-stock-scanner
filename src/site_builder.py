@@ -241,9 +241,10 @@ def build_site(app, out_dir: Path, analysis: bool = True, review: bool = True,
     alpha_desk = None
     try:
         val_rot = build_value_rotation(scan, rotation, base / "cache", search=app.search, log=log)
-        _dump(data_dir / "value_rotation.json", val_rot)
         alpha_desk = build_alpha_desk(scan, rotation, val_rot, prices)
         _dump(data_dir / "alpha_desk.json", alpha_desk)
+        val_rot_public = {k: v for k, v in val_rot.items() if k != "all_items"}
+        _dump(data_dir / "value_rotation.json", val_rot_public)
         scan["alpha_desk"] = {"regime": alpha_desk.get("regime"), "stage2_leaders": alpha_desk.get("stage2_leaders", [])}
     except Exception as e:
         logger.exception("value_rotation")

@@ -26,7 +26,7 @@ from .search_service import GoogleNewsRSS
 
 logger = logging.getLogger(__name__)
 
-CACHE_MAX_AGE_DAYS = 7
+CACHE_MAX_AGE_DAYS = 1
 TOP_SENTIMENT_CANDIDATES = 40
 
 POS_WORDS = {
@@ -657,6 +657,7 @@ def build_value_rotation(
             and x["sentiment_score"] >= 55
         ),
         "bear_risk_count": sum(1 for x in items if x["bear_score"] >= 60),
+        "all_items": items,
         "items": items[:150],
         "bear_items": bear_items,
     }
