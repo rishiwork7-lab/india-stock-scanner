@@ -166,7 +166,13 @@ def build_alpha_desk(
             }
 
         px = _f(item.get("price")) or 0.0
-        fv_data = compute_fair_value(px, item.get("fundamentals") or {}, item.get("industry") or "")
+        sn_meta = item.get("sentiment") or {}
+        fv_input = {
+            **(item.get("fundamentals") or {}),
+            "analyst_target": sn_meta.get("analyst_target"),
+            "analyst_count": sn_meta.get("analyst_count"),
+        }
+        fv_data = compute_fair_value(px, fv_input, item.get("industry") or "")
         vp_data = compute_volume_profile(df_px)
         swp_data = detect_sweeps_and_fvg(df_px)
         sepa_data = compute_sepa_check(df_px)

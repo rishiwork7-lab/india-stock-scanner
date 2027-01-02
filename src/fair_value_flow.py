@@ -38,6 +38,7 @@ def compute_fair_value(price: float, fd: Dict, industry: str = "") -> Dict:
 
     is_fin = "financial" in (industry or "").lower() or "bank" in (industry or "").lower()
     pe = _f(fd.get("pe") or fd.get("pe_ratio"))
+    fpe = _f(fd.get("forward_pe"))
     pb = _f(fd.get("pb") or fd.get("pb_ratio"))
     roe = _f(fd.get("roe_pct"))
     rev_g = _f(fd.get("rev_growth_pct")) or 0.0
@@ -47,19 +48,23 @@ def compute_fair_value(price: float, fd: Dict, industry: str = "") -> Dict:
 
     comps: Dict[str, float] = {}
 
-    # 1. Earnings / GARP Fair Value
+    # 1. Earnings / GARP Fair Value (require revenue confirmation for high-multiple expansion)
     if pe is not None and 2.0 < pe < 150.0:
         eps = price / pe
-        growth_blend = max(0.0, min(35.0, 0.5 * max(0.0, rev_g) + 0.5 * max(0.0, eps_g)))
-        base_pe = 15.0 if is_fin else 18.0
-        fair_pe = min(34.0, base_pe + growth_blend * 0.45)
+        eff_eps_g = min(eps_g, max(0.0, rev_g) + 5.0) if rev_g < 5.0 else eps_g
+        growth_blend = max(0.0, min(25.0, 0.55 * max(0.0, rev_g) + 0.45 * max(0.0, eff_eps_g)))
+        base_pe = 14.0 if is_fin else 16.0
+        raw_fair_pe = min(30.0, base_pe + growth_blend * 0.45)
+        # Anchor to current P/E regime so low-multiple cyclicals/utilities don't get assigned 2.5x P/E
+        ref_pe = fpe if (fpe is not None and 2.0 < fpe < 120.0) else pe
+        fair_pe = min(raw_fair_pe, max(14.0, ref_pe * 1.40))
         comps["earnings_fv"] = round(eps * fair_pe, 2)
 
     # 2. ROE-Adjusted Book Fair Value
     if pb is not None and 0.2 < pb < 30.0:
         bvps = price / pb
         roe_eff = roe if (roe is not None and roe > 0) else 12.0
-        fair_pb = max(0.9, min(4.5, (roe_eff / 12.0) * 1.5))
+        fair_pb = max(0.9, min(4.0, (roe_eff / 12.0) * 1.35))
         comps["book_fv"] = round(bvps * fair_pb, 2)
 
     # 3. Analyst Consensus Target
@@ -72,18 +77,23 @@ def compute_fair_value(price: float, fd: Dict, industry: str = "") -> Dict:
     weights: Dict[str, float] = {}
     if is_fin:
         if "book_fv" in comps:
-            weights["book_fv"] = 0.45
+            weights["book_fv"] = 0.40
         if "analyst_fv" in comps:
-            weights["analyst_fv"] = 0.35
+            weights["analyst_fv"] = 0.45
         if "earnings_fv" in comps:
-            weights["earnings_fv"] = 0.20
+            weights["earnings_fv"] = 0.15
     else:
-        if "earnings_fv" in comps:
-            weights["earnings_fv"] = 0.40
         if "analyst_fv" in comps:
-            weights["analyst_fv"] = 0.35
-        if "book_fv" in comps:
-            weights["book_fv"] = 0.25
+            weights["analyst_fv"] = 0.50
+            if "earnings_fv" in comps:
+                weights["earnings_fv"] = 0.30
+            if "book_fv" in comps:
+                weights["book_fv"] = 0.20
+        else:
+            if "earnings_fv" in comps:
+                weights["earnings_fv"] = 0.60
+            if "book_fv" in comps:
+                weights["book_fv"] = 0.40
 
     w_sum = sum(weights[k] for k in comps)
     fv = sum(comps[k] * weights[k] for k in comps) / w_sum
