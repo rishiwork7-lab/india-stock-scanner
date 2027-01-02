@@ -94,6 +94,7 @@ def test_build_value_rotation_ranks_and_combines(tmp_path: Path):
     assert ad["ten_pct_radar"][0]["code"] == "GOOD"
     assert ad["best_five"][0]["ride_plan"]["target2"] > ad["best_five"][0]["ride_plan"]["target1"]
     assert ad["avoid_list"][0]["code"] == "WEAK"
+    assert "GOOD" in ad["intel"] and "WEAK" in ad["intel"]
 
 
 def test_build_global_markets_ranks_up_and_down():

@@ -485,9 +485,51 @@ function selectStock(code, scroll) {
   renderStock(SCAN.stocks.find(r => r.code === code));
   if (scroll) { if (matchMedia("(min-width: 1180px)").matches) $("#sdetail").scrollTop = 0; else $("#sdetail").scrollIntoView({behavior: SMOOTH, block: "start"}); }
 }
+function stockIntel(code) {
+  return (ALPHA && ALPHA.intel && ALPHA.intel[code]) || null;
+}
+function intelPanelHtml(r, intel) {
+  if (!intel) return "";
+  const swp = intel.sweep, fvg = intel.fvg;
+  return `<div class="panel">
+    <div class="top">
+      <div><h3>Fair Value, Liquidity &amp; Strategy Plan</h3>
+        <div class="small mute"><b>${esc(intel.tag || "–")}</b> · ${esc(intel.exp || "")}</div></div>
+      <div>${vrPill(intel.verdict)} <span class="pill hold">DNA ${esc(intel.dna || "–")}</span></div>
+    </div>
+    <div class="tiles" style="margin-top:8px">
+      ${tile("Current / Fair Value", `${inr(r.price)} / ${intel.fv ? inr(intel.fv) : "–"}`, intel.mos != null ? `${intel.mos > 0 ? "+" : ""}${n(intel.mos, 1)}% (${intel.verdict})` : "No FV data")}
+      ${tile("Liquidity & Volume POC", `₹${n(r.traded_value_cr, 0)} Cr/d`, intel.poc ? `POC ${inr(intel.poc)} (${inr(intel.val)}–${inr(intel.vah)})` : "No VP data")}
+      ${tile("Sweep & FVG", swp ? `Sweep ${inr(swp.level)}` : "No recent sweep", fvg ? `FVG ${inr(fvg.bottom)}–${inr(fvg.top)}` : "No open FVG")}
+      ${tile("Buy Entry / Stop", `${intel.buy ? inr(intel.buy) : "–"} / ${intel.stop ? inr(intel.stop) : "–"}`, intel.risk_pct != null ? `Risk -${n(intel.risk_pct, 1)}% · ${esc(intel.buy_note || "")}` : "")}
+      ${tile("Targets (T1 / T2)", `${intel.t1 ? inr(intel.t1) : "–"} / ${intel.t2 ? inr(intel.t2) : "–"}`, intel.trail ? `50D Trail ${inr(intel.trail)}` : "")}
+      ${tile("Chances / Scores", `Conf ${n(intel.conf, 0)} · Vel ${n(intel.vel, 0)}`, `Val ${n(intel.val_sc, 0)} · Rot ${n(intel.rot_sc, 0)} · Sent ${n(intel.sent_sc, 0)}`)}
+    </div>
+    ${intel.thesis ? `<div class="small mute" style="margin-top:8px"><b>Why / Strategy:</b> ${esc(intel.thesis)}</div>` : ""}
+  </div>`;
+}
+function intelChartOverlays(intel, baseLevels) {
+  const lv = [...(baseLevels || [])];
+  if (!intel) return { levels: lv, markers: [] };
+  if (!lv.length && intel.buy) lv.push([intel.buy, "#1f5eea", "Buy"], [intel.stop, "#cc2b22", "Stop"], [intel.t1, "#0b8a4a", "T1"], [intel.t2, "#0b8a4a", "T2"]);
+  if (intel.fv) lv.push([intel.fv, "#9b59b6", "Fair Value"]);
+  if (intel.poc) lv.push([intel.poc, "#d08a12", "POC"]);
+  if (intel.val) lv.push([intel.val, "#94a3b8", "VAL"]);
+  if (intel.vah) lv.push([intel.vah, "#94a3b8", "VAH"]);
+  const markers = (intel.sweeps || []).map(swp => ({
+    time: swp.date,
+    position: swp.type === "bull" ? "belowBar" : "aboveBar",
+    color: swp.type === "bull" ? "#0b8a4a" : "#cc2b22",
+    shape: swp.type === "bull" ? "arrowUp" : "arrowDown",
+    text: swp.type === "bull" ? "Sweep" : "Trap",
+  }));
+  return { levels: lv, markers };
+}
 function renderStock(r) {
   if (!r) { $("#sdetail").innerHTML = ""; return; }
   const sv = STYLE === "swing", ai = ((ANALYSIS[STYLE] || []).find(x => x.code === r.code));
+  const intel = stockIntel(r.code);
+  const ov = intelChartOverlays(intel, sv ? swingLevels(r.swing) : []);
   $("#sdetail").innerHTML = `<div class="panel">
       <div class="top dhead"><div><h2><span class="tk" style="font-size:inherit">${esc(r.code)}</span></h2>
         <div>${esc(r.name)} <span class="mute">in ${esc(r.industry)}</span></div></div>
@@ -495,12 +537,14 @@ function renderStock(r) {
       <div class="row small" style="margin-top:8px;gap:6px 16px"><span>1 week ${pct(r.ret_1w)}</span><span>1 month ${pct(r.ret_1m)}</span><span>3 months ${pct(r.ret_3m)}</span><span>6 months ${pct(r.ret_6m)}</span><span>1 year ${pct(r.ret_1y)}</span>
         <span>vs Nifty, 3 months ${r.swing.rs_3m == null ? "–" : `<span class="${cls(r.swing.rs_3m)}">${r.swing.rs_3m > 0 ? "+" : ""}${n(r.swing.rs_3m, 1)} pts</span>`}</span>
         <span class="mute">₹${n(r.traded_value_cr, 0)} Cr traded a day</span></div>
-      <div id="schart" class="chart" style="margin-top:8px"></div><div class="key">${chartKey(sv)}</div>
+      <div id="schart" class="chart" style="margin-top:8px"></div>
+      <div class="key">${chartKey(sv)}${intel ? `<span><i class="d" style="border-color:#9b59b6"></i>Fair Value</span><span><i class="d" style="border-color:#d08a12"></i>POC / VAL-VAH</span>` : ""}</div>
       ${ai ? `<div class="small" style="margin-top:6px">A full ${ai.is_fallback ? "technical" : "AI"} analysis of this stock is in the <a href="#" id="toai">Watchlist tab</a>.</div>` : ""}</div>
+    ${intelPanelHtml(r, intel)}
     <div class="grid2">${sv ? swingPanel(r.swing) + eventsPanel(r.events) : shortPanel(r.short) + eventsPanel(r.events)}</div>
     <div class="grid2">${sv ? shortPanel(r.short) : swingPanel(r.swing)}</div>
     ${aiPanel("stock", r.code)}`;
-  drawChart("schart", r.code, sv, sv ? swingLevels(r.swing) : []);
+  drawChart("schart", r.code, sv, ov.levels, ov.markers);
   wireAi("stock", r.code);
   const a = $("#toai"); if (a) a.onclick = e => { e.preventDefault(); WSTYLE = STYLE; WSEL = r.code; renderWatch(); showTab("watch"); };
 }
@@ -1037,16 +1081,20 @@ function renderRotStockDetail() {
   if (!el || !SCAN || !RSTOCK) { if (el) el.innerHTML = ""; return; }
   const r = SCAN.stocks.find(x => x.code === RSTOCK);
   if (!r) { el.innerHTML = ""; return; }
+  const intel = stockIntel(r.code);
+  const ov = intelChartOverlays(intel, swingLevels(r.swing));
   el.innerHTML = `<div class="panel">
       <div class="top dhead"><div><h2><span class="tk" style="font-size:inherit">${esc(r.code)}</span></h2>
         <div>${esc(r.name)} <span class="mute">in ${esc(r.industry)}</span></div></div>
         <div style="text-align:right"><div class="px">${inr(r.price)}</div>${pct(r.change_pct, 2)} <span class="small mute">on ${esc(r.data_date)}</span></div></div>
       <div class="row small" style="margin-top:8px;gap:6px 16px"><span>1 week ${pct(r.ret_1w)}</span><span>1 month ${pct(r.ret_1m)}</span><span>3 months ${pct(r.ret_3m)}</span><span>6 months ${pct(r.ret_6m)}</span><span>1 year ${pct(r.ret_1y)}</span>
         <span class="mute">₹${n(r.traded_value_cr, 0)} Cr traded a day</span></div>
-      <div id="rchart" class="chart" style="margin-top:8px"></div><div class="key">${chartKey(true)}</div></div>
+      <div id="rchart" class="chart" style="margin-top:8px"></div>
+      <div class="key">${chartKey(true)}${intel ? `<span><i class="d" style="border-color:#9b59b6"></i>Fair Value</span><span><i class="d" style="border-color:#d08a12"></i>POC / VAL-VAH</span>` : ""}</div></div>
+    ${intelPanelHtml(r, intel)}
     <div class="grid2">${swingPanel(r.swing)}${eventsPanel(r.events)}</div>
     <div class="grid2">${shortPanel(r.short)}</div>`;
-  drawChart("rchart", r.code, true, swingLevels(r.swing));
+  drawChart("rchart", r.code, true, ov.levels, ov.markers);
 }
 
 // ---- Monthly Capital Allocator ------------------------------------------------------------------------------------------

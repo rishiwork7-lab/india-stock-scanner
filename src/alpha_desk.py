@@ -140,6 +140,7 @@ def build_alpha_desk(
     stage2_leaders: List[Dict] = []
     compounder_gems: List[Dict] = []
     turnarounds: List[Dict] = []
+    intel_map: Dict[str, Dict] = {}
 
     for code, item in vr_by_code.items():
         s = scan_by_code.get(code)
@@ -305,6 +306,36 @@ def build_alpha_desk(
         }
 
         bear_sc = _f(item.get("bear_score")) or 0.0
+        intel_map[code] = {
+            "fv": fv_data.get("fair_value"),
+            "mos": fv_data.get("mos_pct"),
+            "verdict": fv_data.get("verdict"),
+            "poc": vp_data.get("poc"),
+            "val": vp_data.get("val"),
+            "vah": vp_data.get("vah"),
+            "sweep": bull_swp,
+            "sweeps": swp_data.get("sweeps") or [],
+            "fvg": fvg,
+            "buy": entry_obj["ride_plan"]["entry"],
+            "buy_note": buy_note,
+            "stop": entry_obj["ride_plan"]["initial_stop"],
+            "risk_pct": risk_pct,
+            "t1": entry_obj["ride_plan"]["target1"],
+            "t2": entry_obj["ride_plan"]["target2"],
+            "rr": entry_obj["ride_plan"]["rr_ratio"],
+            "trail": entry_obj["ride_plan"]["ride_trail_ma50"],
+            "tag": horizon_tag,
+            "exp": exp_return,
+            "thesis": thesis,
+            "val_sc": item.get("value_score"),
+            "rot_sc": item.get("rotation_score"),
+            "sent_sc": item.get("sentiment_score"),
+            "sent_lbl": item.get("sentiment_label"),
+            "bear_sc": bear_sc,
+            "conf": confluence,
+            "vel": velocity_score,
+            "dna": f"{dna_pass}/{len(checks)}",
+        }
         if bear_sc >= 50:
             continue
 
@@ -395,4 +426,5 @@ def build_alpha_desk(
         "stage2_leaders": stage2_leaders[:40],
         "turnarounds": turnarounds[:20],
         "avoid_list": avoid_list,
+        "intel": intel_map,
     }
