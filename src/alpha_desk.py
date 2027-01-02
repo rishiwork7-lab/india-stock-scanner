@@ -377,14 +377,14 @@ def build_alpha_desk(
             if len(ten_pct_radar) >= 15:
                 break
 
-    # Radar 2: Best 5 Max-Return Entries (top 5 diversified, max 2 per sector, event-safe)
-    best_five: List[Dict] = []
+    # Radar 2: Best 6 Max-Return Entries (top 6 diversified, max 2 per sector, event-safe)
+    best_six: List[Dict] = []
     b5_sec: Dict[str, int] = {}
     for x in ten_pct_radar + stage2_leaders:
-        if len(best_five) >= 5:
+        if len(best_six) >= 6:
             break
         code = x["code"]
-        if any(b["code"] == code for b in best_five):
+        if any(b["code"] == code for b in best_six):
             continue
         s = scan_by_code.get(code) or {}
         if (s.get("events") or {}).get("results_blocked"):
@@ -393,7 +393,7 @@ def build_alpha_desk(
         if b5_sec.get(sk, 0) >= 2:
             continue
         b5_sec[sk] = b5_sec.get(sk, 0) + 1
-        best_five.append(x)
+        best_six.append(x)
 
     top_sectors = [
         {
@@ -419,12 +419,13 @@ def build_alpha_desk(
             "compounder_count": len(compounder_gems),
             "high_dna_count": sum(1 for x in stage2_leaders if x["dna_passed"] >= 7),
             "ten_pct_radar_count": len(ten_pct_radar),
-            "best_five_count": len(best_five),
+            "best_five_count": len(best_six),
             "turnaround_count": len(turnarounds),
             "bear_avoid_count": value_rotation.get("bear_risk_count") or len(avoid_list),
         },
         "top_sectors": top_sectors,
-        "best_five": best_five,
+        "best_five": best_six,
+        "best_six": best_six,
         "ten_pct_radar": ten_pct_radar[:25],
         "compounder_gems": compounder_gems[:25],
         "stage2_leaders": stage2_leaders[:40],

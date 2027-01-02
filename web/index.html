@@ -89,7 +89,7 @@ label.ck input{accent-color:var(--indigo);width:16px;height:16px}
 .sig::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:var(--w);background:var(--c)}
 .sig:hover{border-color:#B8BFD9}.sig.on{border-color:var(--indigo);box-shadow:inset 0 0 0 1px var(--indigo);background:#FBFBFE}
 .opts{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;margin:0 0 14px}
-.split{display:block}#sdetail,#edetail,#detail{scroll-margin-top:56px}
+.split{display:block}#sdetail,#edetail,#detail,#alphadetail{scroll-margin-top:56px}
 table{width:100%;border-collapse:collapse;font-size:14.5px}
 th{color:var(--mute);font-weight:600;font-size:13px;white-space:nowrap;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
 td{padding:9px 10px;border-bottom:1px solid var(--line-2);vertical-align:top;text-align:left}
@@ -199,8 +199,10 @@ footer{max-width:1440px;margin:0 auto;padding:6px 20px 28px;color:var(--mute);fo
 
 <section id="t-alpha">
   <div id="alphaalloc"></div>
-  <div id="alphadesk"><div class="panel empty">Loading Alpha Desk…</div></div>
-  <div id="alphadetail"></div>
+  <div class="split">
+    <div id="alphadesk"><div class="panel empty">Loading Alpha Desk…</div></div>
+    <aside id="alphadetail" aria-label="Selected Alpha trade"></aside>
+  </div>
 </section>
 
 <section id="t-global" hidden>
@@ -1286,12 +1288,14 @@ function renderAlphaDesk() {
   }
   const sum = ALPHA.summary || {}, reg = ALPHA.regime || {};
   const secs = ALPHA.top_sectors || [];
-  const list = ADBUCKET === "best5" ? (ALPHA.best_five || [])
+  const bestList = ALPHA.best_six || ALPHA.best_five || [];
+  const list = ADBUCKET === "best5" ? bestList
     : ADBUCKET === "gems" ? (ALPHA.compounder_gems || [])
     : ADBUCKET === "radar10" ? (ALPHA.ten_pct_radar || [])
     : ADBUCKET === "turnaround" ? (ALPHA.turnarounds || [])
     : ADBUCKET === "avoid" ? (ALPHA.avoid_list || [])
     : (ALPHA.stage2_leaders || []);
+  if (list.length && (!ADSEL || !list.some(x => x.code === ADSEL))) ADSEL = list[0].code;
 
   const secStrip = secs.map(s =>
     `<span class="pill ${s.quadrant === "Leading" ? "buy" : "hold"}" style="margin:2px 4px 2px 0">${esc(s.label)} · ${esc(s.quadrant)} (${s.ret_1m > 0 ? "+" : ""}${n(s.ret_1m, 1)}% 1M)</span>`
@@ -1314,7 +1318,7 @@ function renderAlphaDesk() {
       ${secStrip ? `<div style="margin-top:10px"><span class="small mute"><b>Top Tailwind Sectors:</b> </span>${secStrip}</div>` : ""}
       <div class="ask" style="margin-top:12px">
         <div class="seg" id="adbucket">
-          <button data-b="best5" class="${ADBUCKET === "best5" ? "on" : ""}">Best 5 Max-Return (${(ALPHA.best_five || []).length})</button>
+          <button data-b="best5" class="${ADBUCKET === "best5" ? "on" : ""}">Best ${bestList.length} Trades (${bestList.length})</button>
           <button data-b="gems" class="${ADBUCKET === "gems" ? "on" : ""}">1Y Compounder Gems (${(ALPHA.compounder_gems || []).length})</button>
           <button data-b="radar10" class="${ADBUCKET === "radar10" ? "on" : ""}">10%+ Month Radar (${(ALPHA.ten_pct_radar || []).length})</button>
           <button data-b="stage2" class="${ADBUCKET === "stage2" ? "on" : ""}">Stage-2 Leaders (${(ALPHA.stage2_leaders || []).length})</button>
@@ -1327,40 +1331,38 @@ function renderAlphaDesk() {
     <div class="panel scroll tablepanel">
       <table class="clickrow">
         <thead><tr>
-          <th>Stock</th><th>Horizon &amp; Sector</th><th class="r">Price</th>
+          <th class="r">#</th><th>Stock</th><th>Horizon &amp; Sector</th><th class="r">Price</th>
           ${ADBUCKET === "avoid"
-            ? `<th>Downfall Reasons</th><th class="r">Value</th><th class="r">Rotation</th><th class="r">Bear Risk</th>`
-            : `<th class="r">Fair Value (MoS)</th><th class="r">DNA · ATR</th><th class="r">Buy / Stop (Risk%)</th><th class="r">Target 1 / Target 2</th><th class="r">POC · 50-DMA</th><th class="r">Velocity / Conf</th>`}
+            ? `<th>Downfall Reasons</th><th class="r">Value</th><th class="r">Bear Risk</th>`
+            : `<th class="r">Fair Value</th><th class="r">Buy / Stop</th><th class="r">T1 / T2</th><th class="r">Vel / Conf</th>`}
         </tr></thead>
         <tbody>
-          ${list.length ? list.map(x => {
-            const rt = x.rotation || {}, rp = x.ride_plan || {}, tc = x.tech || {}, fv = x.fair_value || {}, vp = x.volume_profile || {};
+          ${list.length ? list.map((x, idx) => {
+            const rt = x.rotation || {}, rp = x.ride_plan || {}, tc = x.tech || {}, fv = x.fair_value || {};
             if (ADBUCKET === "avoid") {
               return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
+                <td class="r mute"><b>${idx + 1}</b></td>
                 <td><span class="tk">${esc(x.code)}</span><div class="small mute">${esc(x.name || "")}</div></td>
-                <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)} <span class="small mute">Stk: ${esc(rt.stock_quadrant || "–")}</span></div></td>
+                <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)}</div></td>
                 <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
                 <td class="small">${esc((x.bear_reasons || []).join(" · ") || "–")}</td>
                 <td class="r">${n(x.value_score, 0)}</td>
-                <td class="r">${n(x.rotation_score, 0)}</td>
-                <td class="r"><b class="down" style="font-size:16px">${n(x.bear_score, 0)}</b><div class="small">${vrPill(x.bear_tag)}</div></td>
+                <td class="r"><b class="down" style="font-size:15px">${n(x.bear_score, 0)}</b><div class="small">${vrPill(x.bear_tag)}</div></td>
               </tr>`;
             }
-            const dnaPill = x.dna_passed >= 7 ? "buy" : x.dna_passed >= 5 ? "hold" : "sell";
             const brkTag = tc.brk_50d ? `<span class="pill buy">50d Brk</span>` : tc.brk_20d ? `<span class="pill hold">20d Brk</span>` : "";
             const mos = fv.mos_pct;
             return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
+              <td class="r mute"><b>#${idx + 1}</b></td>
               <td><span class="tk">${esc(x.code)}</span> ${brkTag}<div class="small mute">${esc(x.name || "")}</div></td>
               <td><div class="small"><b>${esc(x.horizon_tag || "Stage-2")}</b></div><div class="small mute">${esc(rt.sector_label || x.industry || "–")} · ${vrPill(rt.sector_quadrant)}</div></td>
               <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
-              <td class="r nw">${fv.fair_value ? inr(fv.fair_value) : "–"}<div class="small ${mos > 0 ? "up" : mos < 0 ? "down" : "mute"}">${mos != null ? `${mos > 0 ? "+" : ""}${n(mos, 0)}%` : esc(fv.verdict || "")}</div></td>
-              <td class="r"><span class="pill ${dnaPill}">${x.dna_passed}/${x.dna_total}</span><div class="small mute">ATR ${x.atr_pct != null ? n(x.atr_pct, 1) + "%" : "–"}</div></td>
+              <td class="r nw">${fv.fair_value ? inr(fv.fair_value) : "–"}<div class="small ${mos > 0 ? "up" : mos < 0 ? "down" : "mute"}">${mos != null ? `${mos > 0 ? "+" : ""}${n(mos, 0)}%` : ""}</div></td>
               <td class="r nw">${rp.entry ? inr(rp.entry) : "–"}<div class="small down">${rp.initial_stop ? inr(rp.initial_stop) : "–"}${rp.risk_pct != null ? ` (-${n(rp.risk_pct, 1)}%)` : ""}</div></td>
               <td class="r nw up">${rp.target1 ? inr(rp.target1) : "–"}<div class="small up">${rp.target2 ? inr(rp.target2) : "–"}</div></td>
-              <td class="r nw">${vp.poc ? inr(vp.poc) : "–"}<div class="small mute">${rp.ride_trail_ma50 ? "50D " + inr(rp.ride_trail_ma50) : ""}</div></td>
-              <td class="r"><b style="font-size:16px">${n(x.velocity_score ?? x.confluence_score, 1)}</b><div class="small mute">Conf ${n(x.confluence_score, 1)}</div></td>
+              <td class="r"><b style="font-size:15px">${n(x.velocity_score ?? x.confluence_score, 1)}</b><div class="small mute">DNA ${x.dna_passed}/${x.dna_total}</div></td>
             </tr>`;
-          }).join("") : `<tr><td colspan="9" class="empty">No candidates in this bucket right now.</td></tr>`}
+          }).join("") : `<tr><td colspan="8" class="empty">No candidates in this bucket right now.</td></tr>`}
         </tbody>
       </table>
     </div>`;
