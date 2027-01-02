@@ -289,7 +289,7 @@ function showTab(t) {
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.t));
 
 // ---- chart ------------------------------------------------------------------------------------------------------------
-async function drawChart(id, code, swingView, levels) {
+async function drawChart(id, code, swingView, levels, markers) {
   const el = document.getElementById(id);
   if (!el) return;
   if (!window.LightweightCharts) { el.innerHTML = `<div class="empty">The chart library loads from unpkg.com; it needs the internet.</div>`; el.style.height = "auto"; return; }
@@ -310,6 +310,11 @@ async function drawChart(id, code, swingView, levels) {
   });
   levels = (levels || []).filter(x => x[0]);
   levels.forEach(([p, c, t]) => s.createPriceLine({price: p, color: c, lineWidth: 2, lineStyle: 2, axisLabelVisible: true, title: t}));
+  if ((markers || []).length) {
+    const validTimes = new Set(rows.map(r => r.time));
+    const ms = markers.filter(m => validTimes.has(m.time)).sort((a, b) => a.time.localeCompare(b.time));
+    if (ms.length && typeof s.setMarkers === "function") s.setMarkers(ms);
+  }
   if (levels.length) {
     const lo = Math.min(...levels.map(x => x[0])), hi = Math.max(...levels.map(x => x[0]));
     s.applyOptions({autoscaleInfoProvider: orig => { const a = orig(); return a && {...a, priceRange: {minValue: Math.min(a.priceRange.minValue, lo), maxValue: Math.max(a.priceRange.maxValue, hi)}}; }});
@@ -1234,6 +1239,7 @@ function renderAlphaDesk() {
   const sum = ALPHA.summary || {}, reg = ALPHA.regime || {};
   const secs = ALPHA.top_sectors || [];
   const list = ADBUCKET === "best5" ? (ALPHA.best_five || [])
+    : ADBUCKET === "gems" ? (ALPHA.compounder_gems || [])
     : ADBUCKET === "radar10" ? (ALPHA.ten_pct_radar || [])
     : ADBUCKET === "turnaround" ? (ALPHA.turnarounds || [])
     : ADBUCKET === "avoid" ? (ALPHA.avoid_list || [])
@@ -1252,8 +1258,8 @@ function renderAlphaDesk() {
         </div>
         <div class="tiles">
           ${tile("Market Regime", esc(reg.state || "–"), reg.guidance ? "Nifty 50 trend" : "")}
-          ${tile("High DNA (≥7/9)", sum.high_dna_count ?? 0, "Stage-2 leaders")}
-          ${tile("Turnarounds", sum.turnaround_count ?? 0, "Base re-ratings")}
+          ${tile("1Y Gems (100%+)", sum.compounder_count ?? 0, "SEPA + MidCap")}
+          ${tile("10%+ Month Radar", sum.ten_pct_radar_count ?? 0, "High-velocity")}
           ${tile("Downfall Avoid", sum.bear_avoid_count ?? 0, "Bear risk ≥ 60")}
         </div>
       </div>
@@ -1261,6 +1267,7 @@ function renderAlphaDesk() {
       <div class="ask" style="margin-top:12px">
         <div class="seg" id="adbucket">
           <button data-b="best5" class="${ADBUCKET === "best5" ? "on" : ""}">Best 5 Max-Return (${(ALPHA.best_five || []).length})</button>
+          <button data-b="gems" class="${ADBUCKET === "gems" ? "on" : ""}">1Y Compounder Gems (${(ALPHA.compounder_gems || []).length})</button>
           <button data-b="radar10" class="${ADBUCKET === "radar10" ? "on" : ""}">10%+ Month Radar (${(ALPHA.ten_pct_radar || []).length})</button>
           <button data-b="stage2" class="${ADBUCKET === "stage2" ? "on" : ""}">Stage-2 Leaders (${(ALPHA.stage2_leaders || []).length})</button>
           <button data-b="turnaround" class="${ADBUCKET === "turnaround" ? "on" : ""}">Turnarounds (${(ALPHA.turnarounds || []).length})</button>
@@ -1272,14 +1279,14 @@ function renderAlphaDesk() {
     <div class="panel scroll tablepanel">
       <table class="clickrow">
         <thead><tr>
-          <th>Stock</th><th>Sector &amp; Phase</th><th class="r">Price</th>
+          <th>Stock</th><th>Horizon &amp; Sector</th><th class="r">Price</th>
           ${ADBUCKET === "avoid"
             ? `<th>Downfall Reasons</th><th class="r">Value</th><th class="r">Rotation</th><th class="r">Bear Risk</th>`
-            : `<th class="r">DNA · ATR</th><th class="r">Entry / Stop (Risk%)</th><th class="r">Target 1 / Target 2</th><th class="r">50-DMA Trail</th><th class="r">Val · Sent</th><th class="r">Velocity / Conf</th>`}
+            : `<th class="r">Fair Value (MoS)</th><th class="r">DNA · ATR</th><th class="r">Buy / Stop (Risk%)</th><th class="r">Target 1 / Target 2</th><th class="r">POC · 50-DMA</th><th class="r">Velocity / Conf</th>`}
         </tr></thead>
         <tbody>
           ${list.length ? list.map(x => {
-            const rt = x.rotation || {}, rp = x.ride_plan || {}, tc = x.tech || {};
+            const rt = x.rotation || {}, rp = x.ride_plan || {}, tc = x.tech || {}, fv = x.fair_value || {}, vp = x.volume_profile || {};
             if (ADBUCKET === "avoid") {
               return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
                 <td><span class="tk">${esc(x.code)}</span><div class="small mute">${esc(x.name || "")}</div></td>
@@ -1293,15 +1300,16 @@ function renderAlphaDesk() {
             }
             const dnaPill = x.dna_passed >= 7 ? "buy" : x.dna_passed >= 5 ? "hold" : "sell";
             const brkTag = tc.brk_50d ? `<span class="pill buy">50d Brk</span>` : tc.brk_20d ? `<span class="pill hold">20d Brk</span>` : "";
+            const mos = fv.mos_pct;
             return `<tr data-adcode="${esc(x.code)}" class="${ADSEL === x.code ? "sel" : ""}">
               <td><span class="tk">${esc(x.code)}</span> ${brkTag}<div class="small mute">${esc(x.name || "")}</div></td>
-              <td><div class="small">${esc(rt.sector_label || x.industry || "–")}</div><div>${vrPill(rt.sector_quadrant)} <span class="small mute">Stk: ${esc(rt.stock_quadrant || "–")}</span></div></td>
+              <td><div class="small"><b>${esc(x.horizon_tag || "Stage-2")}</b></div><div class="small mute">${esc(rt.sector_label || x.industry || "–")} · ${vrPill(rt.sector_quadrant)}</div></td>
               <td class="r nw">${inr(x.price)}<div class="small">${pct(x.change_pct, 2)}</div></td>
+              <td class="r nw">${fv.fair_value ? inr(fv.fair_value) : "–"}<div class="small ${mos > 0 ? "up" : mos < 0 ? "down" : "mute"}">${mos != null ? `${mos > 0 ? "+" : ""}${n(mos, 0)}%` : esc(fv.verdict || "")}</div></td>
               <td class="r"><span class="pill ${dnaPill}">${x.dna_passed}/${x.dna_total}</span><div class="small mute">ATR ${x.atr_pct != null ? n(x.atr_pct, 1) + "%" : "–"}</div></td>
               <td class="r nw">${rp.entry ? inr(rp.entry) : "–"}<div class="small down">${rp.initial_stop ? inr(rp.initial_stop) : "–"}${rp.risk_pct != null ? ` (-${n(rp.risk_pct, 1)}%)` : ""}</div></td>
               <td class="r nw up">${rp.target1 ? inr(rp.target1) : "–"}<div class="small up">${rp.target2 ? inr(rp.target2) : "–"}</div></td>
-              <td class="r nw">${rp.ride_trail_ma50 ? inr(rp.ride_trail_ma50) : "–"}</td>
-              <td class="r"><b>${n(x.value_score, 0)}</b><div class="small">${vrPill(x.sentiment_label)}</div></td>
+              <td class="r nw">${vp.poc ? inr(vp.poc) : "–"}<div class="small mute">${rp.ride_trail_ma50 ? "50D " + inr(rp.ride_trail_ma50) : ""}</div></td>
               <td class="r"><b style="font-size:16px">${n(x.velocity_score ?? x.confluence_score, 1)}</b><div class="small mute">Conf ${n(x.confluence_score, 1)}</div></td>
             </tr>`;
           }).join("") : `<tr><td colspan="9" class="empty">No candidates in this bucket right now.</td></tr>`}
@@ -1324,37 +1332,43 @@ function renderAlphaDesk() {
 function renderAlphaDetail() {
   const el = $("#alphadetail");
   if (!el || !ALPHA || !ADSEL) { if (el) el.innerHTML = ""; return; }
-  const pool = [...(ALPHA.best_five || []), ...(ALPHA.ten_pct_radar || []), ...(ALPHA.stage2_leaders || []), ...(ALPHA.turnarounds || []), ...(ALPHA.avoid_list || [])];
+  const pool = [...(ALPHA.best_five || []), ...(ALPHA.compounder_gems || []), ...(ALPHA.ten_pct_radar || []), ...(ALPHA.stage2_leaders || []), ...(ALPHA.turnarounds || []), ...(ALPHA.avoid_list || [])];
   const x = pool.find(i => i.code === ADSEL);
   if (!x) { el.innerHTML = ""; return; }
   const f = x.fundamentals || {}, rt = x.rotation || {}, sn = x.sentiment || {}, rp = x.ride_plan || {};
+  const fv = x.fair_value || {}, vp = x.volume_profile || {}, lq = x.liquidity || {};
   const dnaHtml = (x.dna_checks || []).map(c =>
     `<tr><td>${c.pass ? "✅" : "⚠️"} ${esc(c.label)}</td><td class="r"><b>${c.pass ? "PASS" : "MISS"}</b></td></tr>`
   ).join("");
   const heads = (sn.headlines || []).map(h =>
     `<li>${vrPill(h.tone === "positive" ? "Bullish" : h.tone === "negative" ? "Cautious" : "Neutral")} <a href="${esc(h.url)}" target="_blank" rel="noopener">${esc(h.title)}</a></li>`
   ).join("");
+  const bullSwp = lq.latest_bull_sweep, fvg = lq.active_fvg;
 
   el.innerHTML = `
     <div class="panel">
       <div class="top dhead">
-        <div><h2><span class="tk" style="font-size:inherit">${esc(x.code)}</span> ${x.velocity_score != null ? `<span class="pill buy">Velocity ${n(x.velocity_score, 1)}</span>` : ""} ${x.confluence_score != null ? `<span class="pill hold">Conf ${n(x.confluence_score, 1)}</span>` : ""} ${vrPill(rt.sector_quadrant)} ${vrPill(x.sentiment_label)}</h2>
+        <div><h2><span class="tk" style="font-size:inherit">${esc(x.code)}</span> ${x.horizon_tag ? `<span class="pill buy">${esc(x.horizon_tag)}</span>` : ""} ${x.velocity_score != null ? `<span class="pill hold">Vel ${n(x.velocity_score, 1)}</span>` : ""} ${vrPill(rt.sector_quadrant)}</h2>
           <div>${esc(x.name || "")} <span class="mute">${esc(x.industry || "")} · ATR ${x.atr_pct != null ? n(x.atr_pct, 1) + "%" : "–"} · Up/Dn Vol ${x.ud_volume_ratio != null ? n(x.ud_volume_ratio, 2) + "x" : "–"}</span></div></div>
         <div style="text-align:right"><div class="px">${inr(x.price)}</div>${pct(x.change_pct, 2)} <span class="small mute">${rp.ride_trail_ma50 ? `50-DMA Trail: <b>${inr(rp.ride_trail_ma50)}</b>` : ""}</span></div>
       </div>
-      ${rp.entry ? `<div class="tiles" style="margin-top:10px">
-        ${tile("Entry", inr(rp.entry), rp.setup || "Breakout / Stage-2")}
-        ${tile("Stop-Loss", inr(rp.initial_stop), rp.risk_pct != null ? `Risk -${n(rp.risk_pct, 1)}% (2.2× ATR)` : "Initial stop")}
-        ${tile("Target 1 (2R)", rp.target1 ? inr(rp.target1) : "–", rp.rr_ratio ? `R:R ${n(rp.rr_ratio, 1)}x` : "First scale-out")}
-        ${tile("Target 2 (Ride)", rp.target2 ? inr(rp.target2) : "–", `Trail below ${inr(rp.ride_trail_ma50)} (50-DMA)`)}
+      ${x.expected_return ? `<div class="note small" style="margin:8px 0"><b>Expected Return &amp; Thesis:</b> ${esc(x.expected_return)} — ${esc(x.thesis || "")}</div>` : ""}
+      ${rp.entry ? `<div class="tiles" style="margin-top:8px">
+        ${tile("Buy Entry", inr(rp.entry), rp.buy_note || rp.setup || "Breakout / Stage-2")}
+        ${tile("Stop-Loss", inr(rp.initial_stop), rp.risk_pct != null ? `Risk -${n(rp.risk_pct, 1)}%` : "Initial stop")}
+        ${tile("Target 1 / Target 2", `${inr(rp.target1)} / ${inr(rp.target2)}`, rp.rr_ratio ? `R:R ${n(rp.rr_ratio, 1)}x · Trail 50D` : "Ride targets")}
+        ${tile("Fair Value", fv.fair_value ? inr(fv.fair_value) : "–", fv.mos_pct != null ? `${fv.mos_pct > 0 ? "+" : ""}${n(fv.mos_pct, 1)}% (${fv.verdict})` : "No data")}
+        ${tile("Volume POC (90D)", vp.poc ? inr(vp.poc) : "–", vp.val ? `VAL ${inr(vp.val)} · VAH ${inr(vp.vah)}` : "Order-flow zone")}
+        ${tile("Liquidity & FVG", bullSwp ? `Sweep ${inr(bullSwp.level)}` : "No recent sweep", fvg ? `FVG ${inr(fvg.bottom)}–${inr(fvg.top)}` : "No open FVG")}
       </div>` : ""}
-      <div id="adchart" class="chart" style="margin-top:8px"></div><div class="key">${chartKey(true)}</div>
+      <div id="adchart" class="chart" style="margin-top:8px"></div>
+      <div class="key">${chartKey(true)}<span><i class="d" style="border-color:#9b59b6"></i>Fair Value</span><span><i class="d" style="border-color:#d08a12"></i>Volume POC / VAL-VAH</span></div>
     </div>
     <div class="grid2">
       <div class="panel">
         <h3>9-Point Multibagger &amp; Ride DNA (${x.dna_passed ?? "–"}/${x.dna_total ?? 9})</h3>
         ${dnaHtml ? `<table>${dnaHtml}</table>` : `<div class="small mute">${esc((x.bear_reasons || []).join(" · "))}</div>`}
-        ${rp.entry ? `<div class="small" style="margin-top:8px"><b>Sit &amp; Ride Plan:</b> Entry ${inr(rp.entry)} · Initial Stop ${inr(rp.initial_stop)} · Trail on weekly close below 50-DMA (${inr(rp.ride_trail_ma50)})</div>` : ""}
+        ${rp.entry ? `<div class="small" style="margin-top:8px"><b>Sit &amp; Ride Plan:</b> ${esc(rp.buy_note || "")} at ${inr(rp.entry)} · Stop ${inr(rp.initial_stop)} · Trail on weekly close below 50-DMA (${inr(rp.ride_trail_ma50)})</div>` : ""}
       </div>
       <div class="panel">
         <h3>Fundamentals (${n(x.value_score, 0)}) &amp; Sentiment (${n(x.sentiment_score, 0)})</h3>
@@ -1368,7 +1382,24 @@ function renderAlphaDetail() {
         ${heads ? `<ul class="small" style="margin:4px 0 0;padding-left:18px">${heads}</ul>` : `<div class="small mute">No recent headlines fetched.</div>`}
       </div>
     </div>`;
-  drawChart("adchart", x.code, true, null);
+  const adLevels = [
+    [rp.entry, "#1f5eea", "Buy"],
+    [rp.initial_stop, "#cc2b22", "Stop"],
+    [rp.target1, "#0b8a4a", "T1"],
+    [rp.target2, "#0b8a4a", "T2"],
+    [fv.fair_value, "#9b59b6", "Fair Value"],
+    [vp.poc, "#d08a12", "POC"],
+    [vp.val, "#94a3b8", "VAL"],
+    [vp.vah, "#94a3b8", "VAH"],
+  ];
+  const adMarkers = (lq.sweeps || []).map(swp => ({
+    time: swp.date,
+    position: swp.type === "bull" ? "belowBar" : "aboveBar",
+    color: swp.type === "bull" ? "#0b8a4a" : "#cc2b22",
+    shape: swp.type === "bull" ? "arrowUp" : "arrowDown",
+    text: swp.type === "bull" ? "Sweep" : "Trap",
+  }));
+  drawChart("adchart", x.code, true, adLevels, adMarkers);
 }
 
 // ---- Value + Rotation + Sentiment -----------------------------------------------------------------------------------------

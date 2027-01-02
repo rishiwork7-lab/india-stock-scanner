@@ -20,6 +20,13 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
+from .fair_value_flow import (
+    compute_fair_value,
+    compute_sepa_check,
+    compute_volume_profile,
+    detect_sweeps_and_fvg,
+)
+
 logger = logging.getLogger(__name__)
 
 
@@ -131,6 +138,7 @@ def build_alpha_desk(
             vr_by_code[x["code"]] = x
 
     stage2_leaders: List[Dict] = []
+    compounder_gems: List[Dict] = []
     turnarounds: List[Dict] = []
 
     for code, item in vr_by_code.items():
@@ -138,7 +146,8 @@ def build_alpha_desk(
         if not s or s.get("stale"):
             continue
         sw = s.get("swing") or {}
-        tech = _tech_from_prices(prices.get(code))
+        df_px = prices.get(code)
+        tech = _tech_from_prices(df_px)
         # Fallback if prices dict wasn't passed (e.g. unit test or offline rebuild from JSON)
         if not tech:
             ma_st = s.get("ma_status") or {}
@@ -151,6 +160,15 @@ def build_alpha_desk(
                 "dist_52w_pct": _f(sw.get("dist_52w_pct")),
             }
 
+        px = _f(item.get("price")) or 0.0
+        fv_data = compute_fair_value(px, item.get("fundamentals") or {}, item.get("industry") or "")
+        vp_data = compute_volume_profile(df_px)
+        swp_data = detect_sweeps_and_fvg(df_px)
+        sepa_data = compute_sepa_check(df_px)
+        tech["sepa"] = sepa_data.get("sepa", False) or (
+            tech.get("above_ma200") is True and tech.get("golden_cross") is True and (tech.get("dist_52w_pct") or -99) >= -25.0
+        )
+
         checks = _evaluate_dna(item, s, tech)
         dna_pass = sum(1 for c in checks if c["pass"])
         dna_pct = (dna_pass / len(checks)) * 100.0
@@ -162,29 +180,99 @@ def build_alpha_desk(
 
         confluence = round(0.30 * dna_pct + 0.25 * val_sc + 0.25 * rot_sc + 0.20 * (0.5 * sw_sc + 0.5 * sent_sc), 1)
 
-        px = _f(item.get("price")) or 0.0
         atr14 = _f(sw.get("atr14"))
         atr_stop = round(px - 2.2 * atr14, 2) if (px > 0 and atr14 is not None) else None
         sw_stop = _f(sw.get("stop"))
         init_stop = max([v for v in (atr_stop, sw_stop) if v is not None], default=None)
         if init_stop is None and px > 0:
             init_stop = round(px * 0.92, 2)
-        entry_px = _f(sw.get("entry")) or px
+
+        # Optimal Buy Zone using Volume Profile (POC / VAL) & Active FVG / Sweep
+        poc = _f(vp_data.get("poc"))
+        val = _f(vp_data.get("val"))
+        vah = _f(vp_data.get("vah"))
+        fvg = swp_data.get("active_fvg")
+        bull_swp = swp_data.get("latest_bull_sweep")
+
+        buy_price = _f(sw.get("entry")) or px
+        buy_note = "Breakout / Market Entry"
+        if not (tech.get("brk_20d") or tech.get("brk_50d")) and px > 0:
+            if fvg and fvg["top"] <= px and (px - fvg["top"]) / px <= 0.06:
+                buy_price = fvg["top"]
+                buy_note = f"Pullback to FVG (₹{fvg['bottom']}–₹{fvg['top']})"
+            elif poc and poc <= px and (px - poc) / px <= 0.06:
+                buy_price = poc
+                buy_note = f"Pullback to Volume POC (₹{poc})"
+            elif val and val <= px and (px - val) / px <= 0.07:
+                buy_price = val
+                buy_note = f"Pullback to Value Area Low (₹{val})"
+        elif bull_swp:
+            buy_note = f"Post-Sweep Reclaim ({bull_swp['date']} @ ₹{bull_swp['level']})"
+
+        # Anchor stop below swept low if close enough
+        if bull_swp and bull_swp["level"] < buy_price and (buy_price - bull_swp["level"]) / buy_price <= 0.11:
+            init_stop = round(bull_swp["level"] * 0.985, 2)
+
+        entry_px = buy_price or px
         risk_val = max(0.01, entry_px - init_stop) if init_stop else entry_px * 0.08
         risk_pct = round((risk_val / entry_px) * 100.0, 1) if entry_px > 0 else None
         t1 = _f(sw.get("target1")) or round(entry_px + 2.0 * risk_val, 2)
+        if vah and vah > entry_px * 1.04 and vah > t1:
+            t1 = round(vah, 2)
         t2 = _f(sw.get("target2")) or round(entry_px + 3.5 * risk_val, 2)
-        # Velocity score for 10%+ monthly / max-return radars
+        fv_px = _f(fv_data.get("fair_value"))
+        if fv_px and fv_px > t2:
+            t2 = round(fv_px, 2)
+
         atr_p = _f(sw.get("atr_pct")) or 0.0
         ud_v = _f(sw.get("ud_volume_ratio")) or 0.0
+        tv_cr = _f(item.get("traded_value_cr")) or 0.0
         sec_q = (item.get("rotation") or {}).get("sector_quadrant") or ""
         vel_bonus = (
             (10.0 if tech.get("brk_50d") else 6.0 if tech.get("brk_20d") else 0.0)
             + (6.0 if atr_p >= 3.5 else 3.0 if atr_p >= 2.8 else 0.0)
             + (5.0 if ud_v >= 1.3 else 2.0 if ud_v >= 1.1 else 0.0)
             + (5.0 if sec_q in ("Leading", "Improving") else 0.0)
+            + (4.0 if (fv_data.get("mos_pct") or 0) >= 10.0 else 0.0)
         )
-        velocity_score = round(min(100.0, confluence * 0.78 + vel_bonus), 1)
+        velocity_score = round(min(100.0, confluence * 0.75 + vel_bonus), 1)
+
+        # Backtest-grounded categorization & expected return horizon
+        is_compounder = (
+            bool(tech.get("sepa"))
+            and atr_p >= 3.0
+            and tv_cr <= 80.0
+            and sec_q in ("Leading", "Improving")
+            and val_sc >= 45.0
+        )
+        is_velocity_1m = (
+            (tech.get("brk_20d") or tech.get("brk_50d"))
+            and atr_p >= 3.5
+            and ud_v >= 1.2
+            and sec_q in ("Leading", "Improving")
+            and tech.get("above_ma200") is True
+        )
+
+        if is_compounder and is_velocity_1m:
+            horizon_tag = "1Y Gem + 1M Breakout"
+            exp_return = "10–15% (1M) · +52% avg / 100%+ potential (12M)"
+            thesis = "Passes both Minervini SEPA + Mid-Cap Tailwind (t=+8.9) and 20d Accumulation Breakout (t=+4.8)."
+        elif is_compounder:
+            horizon_tag = "1Y Compounder Gem (100%+)"
+            exp_return = "+52% avg · 18% hit 100%+ (10–15M hold)"
+            thesis = "SEPA Stage-2 uptrend + ATR>=3% + Mid-Cap discovery + Improving/Leading sector (low-churn hold)."
+        elif is_velocity_1m:
+            horizon_tag = "1M–3M Velocity Breakout"
+            exp_return = "10–15%+ target (1–3M swing)"
+            thesis = "20d/50d Breakout + ATR>=3.5% + Up/Dn Vol>=1.2x inside Leading/Improving sector."
+        elif tech.get("above_ma200") is True:
+            horizon_tag = "Stage-2 Core Leader"
+            exp_return = "+25–40% (6–12M trend ride)"
+            thesis = "Established Stage-2 uptrend with solid Value + Rotation alignment."
+        else:
+            horizon_tag = "Turnaround / Re-Rating"
+            exp_return = "+15–30% (mean-reversion leg)"
+            thesis = "Recovering from >20% drawdown on rising accumulation."
 
         entry_obj = {
             **item,
@@ -193,11 +281,19 @@ def build_alpha_desk(
             "dna_checks": checks,
             "confluence_score": confluence,
             "velocity_score": velocity_score,
+            "horizon_tag": horizon_tag,
+            "expected_return": exp_return,
+            "thesis": thesis,
+            "is_compounder": is_compounder,
             "tech": tech,
+            "fair_value": fv_data,
+            "volume_profile": vp_data,
+            "liquidity": swp_data,
             "atr_pct": _round(sw.get("atr_pct"), 2),
             "ud_volume_ratio": _round(sw.get("ud_volume_ratio"), 2),
             "ride_plan": {
                 "entry": _round(entry_px),
+                "buy_note": buy_note,
                 "initial_stop": _round(init_stop),
                 "risk_pct": risk_pct,
                 "ride_trail_ma50": _round(tech.get("ma50")),
@@ -215,14 +311,17 @@ def build_alpha_desk(
         above_200 = tech.get("above_ma200")
         dist_52 = _f(tech.get("dist_52w_pct"))
         r1m = _f(item.get("ret_1m")) or 0.0
-        ud_v = _f(sw.get("ud_volume_ratio")) or 0.0
+        ud_v_chk = _f(sw.get("ud_volume_ratio")) or 0.0
 
+        if is_compounder:
+            compounder_gems.append(entry_obj)
         if above_200 is True or (above_200 is None and sw_sc >= 55):
             stage2_leaders.append(entry_obj)
-        elif (above_200 is False or (dist_52 is not None and dist_52 < -20.0)) and r1m > 0 and ud_v >= 1.05 and val_sc >= 45:
+        elif (above_200 is False or (dist_52 is not None and dist_52 < -20.0)) and r1m > 0 and ud_v_chk >= 1.05 and val_sc >= 45:
             turnarounds.append(entry_obj)
 
     stage2_leaders.sort(key=lambda x: (x["confluence_score"], x["dna_passed"]), reverse=True)
+    compounder_gems.sort(key=lambda x: (x["confluence_score"], x["value_score"]), reverse=True)
     turnarounds.sort(key=lambda x: (x["confluence_score"], x["value_score"]), reverse=True)
 
     # Radar 1: 10%+ Upcoming Month Radar (High-beta Stage-2 + Sector tailwind + Accumulation/Breakout)
@@ -282,6 +381,7 @@ def build_alpha_desk(
         "regime": rotation.get("regime"),
         "summary": {
             "stage2_count": len(stage2_leaders),
+            "compounder_count": len(compounder_gems),
             "high_dna_count": sum(1 for x in stage2_leaders if x["dna_passed"] >= 7),
             "ten_pct_radar_count": len(ten_pct_radar),
             "best_five_count": len(best_five),
@@ -291,6 +391,7 @@ def build_alpha_desk(
         "top_sectors": top_sectors,
         "best_five": best_five,
         "ten_pct_radar": ten_pct_radar[:25],
+        "compounder_gems": compounder_gems[:25],
         "stage2_leaders": stage2_leaders[:40],
         "turnarounds": turnarounds[:20],
         "avoid_list": avoid_list,

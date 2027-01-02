@@ -3,6 +3,7 @@ from pathlib import Path
 
 from src.allocator import build_monthly_allocator
 from src.alpha_desk import build_alpha_desk
+from src.fair_value_flow import compute_fair_value, compute_volume_profile, detect_sweeps_and_fvg
 from src.global_markets import build_global_markets
 from src.portfolio import BY_ID, plan as pf_plan
 from src.value_rotation import build_value_rotation, score_value
@@ -147,3 +148,29 @@ def test_monthly_allocator_and_c6_plan():
     p = pf_plan(scan, 100_000.0, BY_ID["C6"])
     codes = [h["code"] for h in p["holdings"]]
     assert "GOLDBEES" in codes and "LEAD1" in codes
+
+
+def test_fair_value_volume_profile_and_sweeps():
+    import numpy as np
+    import pandas as pd
+
+    fv = compute_fair_value(100.0, {"pe": 12.0, "pb": 1.5, "roe_pct": 20.0, "rev_growth_pct": 20.0, "eps_growth_pct": 25.0, "analyst_target": 135.0, "analyst_count": 5}, "Capital Goods")
+    assert fv["fair_value"] > 115.0
+    assert fv["mos_pct"] > 15.0
+    assert fv["verdict"] == "Undervalued"
+
+    dates = pd.date_range("2026-08-01", periods=90, freq="B")
+    closes = np.linspace(95, 110, 90)
+    lows = closes - 1.5
+    highs = closes + 1.5
+    vols = np.full(90, 1000.0)
+    # Inject a bullish liquidity sweep below prior lows on high volume
+    lows[-3] = 85.0
+    closes[-3] = 109.0
+    vols[-3] = 3000.0
+    df = pd.DataFrame({"date": dates.strftime("%Y-%m-%d"), "open": closes, "high": highs, "low": lows, "close": closes, "volume": vols})
+    vp = compute_volume_profile(df)
+    assert vp["val"] <= vp["poc"] <= vp["vah"]
+    swp = detect_sweeps_and_fvg(df)
+    assert swp["latest_bull_sweep"] is not None
+    assert swp["latest_bull_sweep"]["type"] == "bull"
